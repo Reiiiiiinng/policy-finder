@@ -45,9 +45,9 @@ function check(label, condition) {
 try {
   const api = async path => (await fetch(seed.origin + path)).json();
   const baseline = await api('/api/policies');
-  check('目录共 16 条，广州 10、佛山 6', baseline.total === 16 &&
+  check('目录共 17 条，广州 10、佛山 7', baseline.total === 17 &&
     baseline.policies.filter(p => p.region.includes('广州')).length === 10 &&
-    baseline.policies.filter(p => p.region.includes('佛山')).length === 6);
+    baseline.policies.filter(p => p.region.includes('佛山')).length === 7);
   const debugPort = await until(() => {
     const file = join(profile, 'DevToolsActivePort');
     return existsSync(file) && Number(readFileSync(file, 'utf8').split('\n')[0]);

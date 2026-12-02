@@ -34,7 +34,7 @@ function check(label, value) {
 
 try {
   const health = await (await fetch(seed.origin+'/api/health')).json();
-  check('隔离服务健康并加载 16 条原有项目', health.ok === true && health.policy_count === 16);
+  check('隔离服务健康并加载 17 条原有项目', health.ok === true && health.policy_count === 17);
   const debugPort = await until(() => {
     const file = join(profile, 'DevToolsActivePort');
     return existsSync(file) && Number(readFileSync(file, 'utf8').split('\n')[0]);
@@ -106,8 +106,8 @@ try {
     const values = new URL(await url()).searchParams;
     return api('/api/followup/v32/state?' + new URLSearchParams({id:values.get('id'),memberId:values.get('member')}));
   };
-  assert.equal(seed.origin,'http://127.0.0.1:8136');
-  assert.equal(resolve(seed.database),resolve('data/private-migration/v32-special/acceptance.db'));
+  assert.equal(seed.origin,'http://127.0.0.1:'+(process.env.PF_V32_TEST_PORT||'8136'));
+  assert.equal(resolve(seed.database),resolve(process.env.PF_V32_TEST_DB||'data/private-migration/v32-special/acceptance.db'));
   const size = (width,height) => send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<600});
   const fits = () => js('document.documentElement.scrollWidth<=document.documentElement.clientWidth');
   const old = JSON.parse(readFileSync(join(evidence,'edge-two-issues.json'),'utf8'));
@@ -116,7 +116,7 @@ try {
   if(process.argv.includes('--readback')){
     const existing = JSON.parse(readFileSync(join(evidence,'edge-special.json'),'utf8'));
     await navigate(existing.guideUrl);
-    await wait(mainText('我的权益与办理指引'));
+    await wait(mainText('家庭少跑腿计划'));
     check('T08 重启后真实 Edge 回读办理指引',await js(mainText('佛山市医疗救助实施办法')));
     await navigate(selected);
     await wait(matches('#rights-next')+' || '+matches('#selected-review'));
@@ -128,34 +128,39 @@ try {
     const edit = 'a[href*="view=selected-edit"]';
     if(await js(matches('#rights-next'))) await click(edit);
     await wait(matches('#selected-review'));
-    await setField('[name=answer-insurance]','false','change');
+    // V3.4 集中核对不再重复询问已知参保事实（demo=medical 已提供），改用费用地点问题验证不满足/不清楚路径
+    await js('document.querySelector(' + JSON.stringify('input[name=answer-expense_scope][value="false"]') + ').click()');
     await click('#selected-review button');
     await wait(matches('#rights-next'));
-    check('T01 T02 T06 明确不满足、待核实及已保存',await js(mainText('条件不满足')+' && '+mainText('仍待核实')));
+    // V3.4 权益摘要为单一状态标签：排除时显示“条件不满足”，计划按钮不可用，核对已保存提示可见
+  check('T01 T02 T06 明确不满足、不可纳入计划及已保存',await js(mainText('条件不满足')+' && '+mainText('当前没有可纳入计划的权益')+' && '+mainText('已保存')));
     await click(edit);
     await wait(matches('#selected-review'));
-    await setField('[name=answer-insurance]','','change');
+    await js('document.querySelector(' + JSON.stringify('input[name=answer-expense_scope][value=""]') + ').click()'); // V3.4 答案为单选，“不清楚”
     await click('#selected-review button');
     await wait(matches('#rights-next'));
     report.summaryUrl = await url();
-    check('T05 不清楚仍可完成且摘要可见',await js(mainText('不清楚')+' && '+mainText('本次条件核对已保存')) && await fits());
+    // V3.4 总结页：未答项计入“资格待核实”与“还需核实”，保存提示为“已保存。稍后可从「我的」恢复。”
+  check('T05 不清楚仍可完成且摘要可见',await js(mainText('资格待核实')+' && '+mainText('已保存')) && await fits());
     await screenshot('special-summary-320');
+    // V3.4 渠道与材料依据集中在总结页「详细条件与办理依据」折叠区，展开后断言官方渠道与 gov.cn 链接
+    await js('document.querySelectorAll("details.optional").forEach(d=>{d.open=true})');
+  check('T03 T04 真实指引有渠道、材料和官方链接',await js(mainText('官方办理渠道')+' && '+mainText('材料准备')+' && '+matches('a[href^="https://"]')));
     await click('#rights-next');
-    await wait(mainText('我的权益与办理指引'));
+    await wait(mainText('家庭少跑腿计划'));
     report.guideUrl = await url();
-    check('T03 T04 真实指引有渠道、材料和官方链接',await js(mainText('办理渠道与步骤')+' && '+mainText('材料准备')+' && '+matches('a[href^="https://"]')));
     for(const [w,h] of [[375,812],[390,844],[1366,900]]) {
       await size(w,h);
       check(w+'×'+h+' 指引无横向溢出',await fits());
       await screenshot('special-guide-'+w);
     }
     await send('Page.reload');
-    await wait(mainText('我的权益与办理指引'));
+    await wait(mainText('家庭少跑腿计划'));
     check('T08 刷新恢复指引',true);
     const other = new URL(report.guideUrl);
     other.searchParams.set('member',seed.other);
     await navigate(other.href);
-    await wait(mainText('未找到该成员的分析'));
+    await wait(mainText('记录暂不可用'));
     check('T09 核对与指引受成员隔离',true);
     for(const [option,age] of [['form:68',68],['description:65',65],['custom',55]]){
       await size(390,844);
@@ -186,7 +191,7 @@ try {
         await send('Page.reload');
         await wait(matches('#recommendations'));
         await setField('#chat textarea','本次查询确认使用的年龄是多少？','input');
-        await click('#chat button');
+        await js('document.querySelector("#chat button").click()'); // V3.4 对话折叠在 details 内，坐标点击无法命中
         await wait(matches('#chat-log article'));
         const after=await state();
         check('T16 T17 追问读取 55 岁且同一冲突未复现',

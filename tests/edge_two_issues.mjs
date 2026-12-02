@@ -34,7 +34,7 @@ function check(label, value) {
 
 try {
   const health = await (await fetch(seed.origin+'/api/health')).json();
-  check('隔离服务健康并加载 16 条原有项目', health.ok === true && health.policy_count === 16);
+  check('隔离服务健康并加载 17 条原有项目', health.ok === true && health.policy_count === 17);
   const debugPort = await until(() => {
     const file = join(profile, 'DevToolsActivePort');
     return existsSync(file) && Number(readFileSync(file, 'utf8').split('\n')[0]);
@@ -106,8 +106,8 @@ try {
     const values = new URL(await url()).searchParams;
     return api('/api/followup/v32/state?' + new URLSearchParams({id:values.get('id'),memberId:values.get('member')}));
   };
-  assert.equal(seed.origin,'http://127.0.0.1:8135');
-  assert.equal(resolve(seed.database),resolve('data/private-migration/v32-two-issues/acceptance.db'));
+  assert.equal(seed.origin,'http://127.0.0.1:'+(process.env.PF_V32_TEST_PORT||'8135'));
+  assert.equal(resolve(seed.database),resolve(process.env.PF_V32_TEST_DB||'data/private-migration/v32-two-issues/acceptance.db'));
   const noOverflow = 'document.documentElement.scrollWidth<=document.documentElement.clientWidth';
   const resize = (width,height) => send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
   await resize(320,844);
@@ -150,22 +150,26 @@ try {
   await click(nextButton);
   await wait(matches('#selected-review'));
   report.selectedUrl = await url();
-  check('T10 T11 进入真实集中核对，仅显示所选政策的事实问题',
-    await js('document.querySelectorAll(".policy-card").length===1 && document.querySelectorAll("#selected-review select").length===3'));
+  // V3.4 集中核对改为 radio 事实组（.fact-question）且不重复询问已知事实：
+  // demo=medical 已提供参保情况，fs_med_001 剩 2 个待核对问题；所选政策列在“查看所选政策”中
+  check('T10 T11 进入真实集中核对，仅显示所选政策且不重复询问已知参保事实',
+    await js('(() => { const c = Array.from(document.querySelectorAll("details.optional")).find(d=>d.querySelector("summary")?.textContent.includes("查看所选政策")); return !!c && c.querySelectorAll("li").length===1 && document.querySelectorAll("#selected-review .fact-question").length===2; })()'));
   await resize(375,812);
   check('375×812 核对页无溢出',await js(noOverflow));
   await screenshot('two-issues-review-375');
   await click('#selected-review button');
-  await wait(mainText('权益清单与办理提示'));
+  await wait(mainText('为你整理好了')); // V3.4 权益总结页文案更新
   check('T12 T13 不清楚可完成，并显示权益清单入口', await js(matches('a[href*="#mineFavorites"]')));
   await send('Page.reload');
-  await wait(mainText('权益清单与办理提示'));
-  await click('main a[href*="analysis.html"]');
+  await wait(mainText('为你整理好了')); // V3.4 权益总结页文案更新
+  await js('document.querySelector(' + JSON.stringify('main a[href^="analysis.html"]') + ').click()'); // CDP 坐标点击在动态布局下不稳定
   await wait(matches(nextButton+':enabled'));
   check('T14 返回恢复选择', await js(matches(pick+'[aria-pressed=true]')));
   await resize(390,844);
+  // V3.4 聊天面板默认折叠，先展开再用元素点击（CDP 坐标点击对折叠区域不可靠）
+  await js('const c=document.querySelector("#conversation"); if(c && !c.open) c.open=true;');
   await setField('#chat textarea','为什么推荐佛山市医疗救助？','input');
-  await click('#chat button');
+  await js('document.querySelector("#chat button").click()');
   await wait(matches('#chat-log article'));
   check('T17 真实 DeepSeek 追问保留答复',!!(await state()).messages[0].answer);
   check('AI 理解详情默认折叠',await js('[...document.querySelectorAll("details")].some(d=>d.querySelector("summary")?.textContent.includes("查看或修改 AI 理解的信息") && !d.open)'));
@@ -176,8 +180,9 @@ try {
   report.conflictUrl=await url();
   check('T02 年龄真实冲突只展示年龄', await js(mainText('发现年龄信息不一致')+' && '+matches('#resolve [name=age]')+' && !'+matches('#resolve [name=region]')));
   await screenshot('two-issues-conflict-390');
-  await setField('#resolve [name=age]','65','change');
-  await click('#resolve button');
+  // V3.4 冲突解决改为单选：直接采用描述中的年龄（65 岁）
+  await js('document.querySelector(' + JSON.stringify('#resolve input[name=ageChoice][value^="description:"]') + ').click()');
+  await js('document.querySelector("#resolve button").click()'); // 元素点击更稳定
   await wait(matches('#recommendations')+' || '+matches('#fallback'));
   const corrected=await state();
   check('T02 修正后自动继续真实 AI，保留原文',

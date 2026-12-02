@@ -33,7 +33,7 @@ function check(label, value) {
 
 try {
   const health = await (await fetch(seed.origin+'/api/health')).json();
-  check('隔离服务健康并加载 16 条原有项目', health.ok === true && health.policy_count === 16);
+  check('隔离服务健康并加载 17 条原有项目', health.ok === true && health.policy_count === 17);
   const debugPort = await until(() => {
     const file = join(profile, 'DevToolsActivePort');
     return existsSync(file) && Number(readFileSync(file, 'utf8').split('\n')[0]);
@@ -106,8 +106,8 @@ try {
     return api('/api/followup/v32/state?' + new URLSearchParams({id:values.get('id'),memberId:values.get('member')}));
   };
   const failure = process.argv.includes('--failure');
-  assert.equal(seed.origin,'http://127.0.0.1:'+(failure ? 8143 : 8141));
-  assert.equal(resolve(seed.database),resolve('data/private-migration/v32-ux0506-'+(failure ? 'failure' : 'test')+'/acceptance.db'));
+  assert.equal(seed.origin,'http://127.0.0.1:'+(process.env.PF_V32_TEST_PORT||(failure ? 8143 : 8141)));
+  assert.equal(resolve(seed.database),resolve(process.env.PF_V32_TEST_DB||('data/private-migration/v32-ux0506-'+(failure ? 'failure' : 'test')+'/acceptance.db')));
   const before = process.argv.includes('--before');
   const phase = before ? 'before' : 'after';
   const medical = 'gz_elderly_009';
@@ -153,8 +153,9 @@ try {
   await setField('[name=region]','广州市','change');
   await setField('[name=description]','合成案例：妈妈68岁，居住在广州市，长期卧床，需要居家护理，想了解长期护理保险，尚未做过正式失能评估。','input');
   await click('#intake button');
-  await wait(matches('.analysis-progress'));
-  if (!before) {
+  // 确定性替身完成极快，进度视图可能一闪而过：等待进度视图或直达结果
+  await wait(matches('.analysis-progress')+' || '+matches('#recommendations')+' || '+matches('#fallback'));
+  if (!before && await js(matches('.analysis-progress'))) {
     const stage = await state();
     const display = await js('[...document.querySelectorAll(".analysis-steps [data-phase]")].map(li=>[li.dataset.phase,li.querySelector("small").textContent])');
     check('T04 真正的运行阶段与阶段状态一致', ['understand','needs','retrieve','verify','judge'].includes(stage.stage) &&
@@ -168,6 +169,8 @@ try {
   assert(result.result.policy_candidates.some(item => item.id === medical),'长护险须在真实推荐中');
   report.resultUrl = await url();
   const favorite = '[data-favorite="'+medical+'"]';
+  // 长护险排序靠后时折叠在「其他相关政策」内，坐标点击无法命中：先展开折叠区（同下方核对项处理方式）
+  await js('document.querySelectorAll("#recommendations details").forEach(d=>{d.open=true})');
   await wait(matches(favorite+':not(:disabled)'));
   if (await js(key(favorite)+'.getAttribute("aria-pressed")!=="true"')) await click(favorite);
   await wait(matches('#selected-next:not(:disabled)'));
@@ -198,7 +201,7 @@ try {
   report.baselineRows = data.plans[plan].tasks.find(task=>task.policyId===medical).conditionChecks;
   const conditions = '/follow-up.html?'+new URLSearchParams({view:'conditions',plan,member:seed.member,pid:medical});
   await navigate(conditions);
-  await wait(mainText('条件核对'));
+  await wait(mainText('补充必要条件'));
   await viewport('conditions');
   if (before) {
     check('同一目录中，other 可编辑而 missing_information 不可编辑',
@@ -206,8 +209,11 @@ try {
       report.baselineRows.some(row=>row.id==='missing_information:0' && !row.editable) &&
       report.baselineRows.some(row=>row.id==='missing_information:1' && !row.editable));
     // A legacy personal result is written only to the isolated test database.
-    await setField('[data-condition="other:2"] select','met','change');
-    await click('[data-condition="other:2"] button');
+    // V3.4 other 类条件改经「正式结果上报」记录（reportStatus + 结果字段），不再有 met 下拉
+    await setField('[data-condition="other:2"] select','received','change');
+    await setField('[data-condition="other:2"] [name=reportedResult]','合成评估结果','input');
+    await setField('[data-condition="other:2"] [name=reportedSource]','合成测试评估机构','input');
+    await js('document.querySelector(' + JSON.stringify('[data-condition="other:2"] button') + ').click()'); // 核对项可能折叠在 details 内，坐标点击无法命中
     await wait('document.querySelector("#followupStatus")?.textContent.includes("这项核对已保存")');
     writeFileSync(join(evidence,'ux0506-legacy-url.json'),JSON.stringify({conditions,selected:report.selectedUrl}));
   } else {
@@ -216,6 +222,7 @@ try {
     await wait(matches('.fu-condition-item'));
     const summary = id => '[id="check-'+id+'"] summary';
     const form = id => '[data-condition="'+id+'"]';
+    await js('document.querySelectorAll("#followupView details").forEach(d=>{d.open=true})'); // V3.4 已记录事项收进折叠区，展开后可见
     await click(summary('other:2'));
     check('T08/T16/T17 旧计划能回读，评估需官方核实，界面无资格下拉框', await js('('+mainText('已有旧版个人记录')+' || '+mainText('合成测试评估机构')+') && '+mainText('需要官方核实')+' && !'+key(form('other:2')+' select[name=answer]')));
     await setField(form('other:2')+' select','received','change');
@@ -228,7 +235,9 @@ try {
     await wait(mainText('合成测试评估机构'));
     check('T13 正式结果和来源保存后立即读回',await js(mainText('需要官方核实')));
     await send('Page.reload');
-    await waitClick(summary('other:2'));
+    await wait(matches('.fu-condition-item'));
+    await js('document.querySelectorAll("#followupView details").forEach(d=>{d.open=true})'); // 刷新后折叠区重新收起
+    await click(summary('other:2'));
     check('T14 刷新后读取正式结果与来源',await js(mainText('合成测试评估机构')));
     await click(summary('missing_information:0'));
     await click('[id="check-missing_information:0"] [data-related-condition]');

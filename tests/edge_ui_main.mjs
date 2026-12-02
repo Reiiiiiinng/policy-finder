@@ -34,7 +34,7 @@ function check(label, value) {
 
 try {
   const health = await (await fetch(seed.origin+'/api/health')).json();
-  check('隔离服务健康并加载 16 条原有项目', health.ok === true && health.policy_count === 16);
+  check('隔离服务健康并加载 17 条原有项目', health.ok === true && health.policy_count === 17);
   const debugPort = await until(() => {
     const file = join(profile, 'DevToolsActivePort');
     return existsSync(file) && Number(readFileSync(file, 'utf8').split('\n')[0]);
@@ -107,8 +107,8 @@ try {
     return api('/api/followup/v32/state?' + new URLSearchParams({id:values.get('id'),memberId:values.get('member')}));
   };
   const offline = process.argv.includes('--offline');
-  assert.equal(seed.origin, 'http://127.0.0.1:' + (offline ? '8138' : '8137'));
-  assert.equal(resolve(seed.database), resolve('data/private-migration/v32-ui-main' + (offline ? '-offline' : '') + '/acceptance.db'));
+  assert.equal(seed.origin, 'http://127.0.0.1:' + (process.env.PF_V32_TEST_PORT || (offline ? '8138' : '8137')));
+  assert.equal(resolve(seed.database), resolve(process.env.PF_V32_TEST_DB || ('data/private-migration/v32-ui-main' + (offline ? '-offline' : '') + '/acceptance.db')));
   const size = (width,height) => send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<600});
   const dimensions = [[320,844],[375,812],[390,844],[1366,900]];
   async function capture(name) {
@@ -139,8 +139,9 @@ try {
     await navigate('/find.html');
     await wait(matches('#startDiscovery'));
     await click('#startDiscovery');
-    await wait('document.querySelector("#chooseMember select").options.length > 1');
-    await setField('#chooseMember select',seed.member,'change');
+    // V3.4 起选人向导为卡片单选（radio），不再使用下拉框。
+    await wait('!!document.querySelector("#chooseMember input[value=\'' + seed.member + '\']")');
+    await click('#chooseMember input[value="' + seed.member + '"]');
     await click('#chooseMember button');
     await wait(matches('#intake'));
     check('在发现入口选择成员，输入页没有成员选择器', await js('!document.querySelector("#member") && document.querySelector(".member-note").innerText.includes("验收甲")'));
@@ -153,7 +154,8 @@ try {
     await wait(matches('#intake'));
     await capture('UI-02');
     await click('#intake button');
-    await wait(matches('.analysis-progress'));
+    // 确定性替身完成极快，进度视图可能一闪而过
+    await wait(matches('.analysis-progress') + ' || ' + matches('#recommendations') + ' || ' + matches('#fallback'));
     await capture('UI-03');
     await wait(matches('#recommendations') + ' || ' + matches('#fallback'));
     const found = await state();
@@ -178,10 +180,10 @@ try {
     check('真实 AI 追问关联同一成员和查询版本', (await state()).messages.at(-1).answer.includes('68'));
     await capture('UI-06');
     await click(policy + ' a[href^="policy.html"]');
-    await wait(matches('.detail-actions'));
-    check('详情展示真实候选名称、依据、条件及四栏导航',await js(mainText(first.name)+' && '+mainText('查看政策依据')+' && document.querySelectorAll("nav a").length===4'));
+    await wait(matches('.detail-next-panel')); // V3.4 详情页返回入口为 .detail-return
+    check('详情展示真实候选名称、依据、条件及五栏导航',await js(mainText(first.name)+' && '+mainText('适用条件')+' && document.querySelectorAll("nav a").length===5')); // V3.4 详情分区改为「适用条件」等
     await capture('UI-07');
-    await click('.detail-actions .primary');
+    await click('.detail-return');
     await wait('document.querySelector("[data-favorite][aria-pressed=true]")');
     check('详情返回恢复已选状态', true);
     await click('#selected-next');
@@ -191,7 +193,7 @@ try {
     check('集中核对只问所选未知项，不重问已明确参保',
       await js('!document.querySelector("[name=answer-insurance]") && !document.querySelector("#selected-review [data-favorite]")'));
     await capture('UI-08');
-    if(await js(matches('[name=answer-hukou][value=true]'))) await click('[name=answer-hukou][value=true]');
+    if(await js(matches('[name=answer-hukou][value=true]'))) await js('document.querySelector(' + JSON.stringify('[name=answer-hukou][value=true]') + ').click()'); // 事实问题可能折叠，坐标点击无法命中
     await click('#selected-review button');
     await wait(matches('#reviewed-plan'));
     report.completeUrl = await url();

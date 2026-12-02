@@ -9,9 +9,9 @@ const evidence = resolve('evidence');
 const refinement = process.env.PF_SEARCH_UI_REFINEMENT === '1';
 const run = refinement ? 'search-ui' : 'phase2a';
 const seed = JSON.parse(readFileSync(join(evidence, run + '-browser.stdout.log'), 'utf8'));
-assert.equal(seed.origin, 'http://127.0.0.1:8148');
+assert.equal(seed.origin, 'http://127.0.0.1:' + (process.env.PF_V32_TEST_PORT || '8148'));
 assert.equal(seed.search_mode, 'mock');
-assert.equal(resolve(seed.database), resolve('data/private-migration/v33-' + run + '-browser/acceptance.db'));
+assert.equal(resolve(seed.database), resolve(process.env.PF_V32_TEST_DB || ('data/private-migration/v33-' + run + '-browser/acceptance.db')));
 const edge = [
   process.env.PF_EDGE_EXECUTABLE,
   ...[process.env['ProgramFiles(x86)'], process.env.ProgramFiles]
@@ -47,9 +47,9 @@ try {
   const baseline = await api('/api/policies');
   const databaseHash = () => createHash('sha256').update(readFileSync(seed.database)).digest('hex');
   const before = databaseHash();
-  check('目录共 16 条，广州 10、佛山 6', baseline.total === 16 &&
+  check('目录共 17 条，广州 10、佛山 7', baseline.total === 17 &&
     baseline.policies.filter(p => p.region.includes('广州')).length === 10 &&
-    baseline.policies.filter(p => p.region.includes('佛山')).length === 6);
+    baseline.policies.filter(p => p.region.includes('佛山')).length === 7);
   const debugPort = await until(() => {
     const file = join(profile, 'DevToolsActivePort');
     return existsSync(file) && Number(readFileSync(file, 'utf8').split('\n')[0]);
@@ -157,12 +157,12 @@ try {
   await navigate('/');
   await wait(found('a.home-policy-search'));
   await click('a.home-policy-search');
-  await wait(contains('#local-status', '16 条'));
+  await wait(contains('#local-status', '17 条'));
   check('首页进入查政策，默认本地且无联网请求', await js('!document.querySelector("#local").hidden') && searchCount() === 0);
-  check('本地所有 16 条展示目录原数据与明确核验状态', await js(`(() => {
+  check('本地所有 17 条展示目录原数据与明确核验状态', await js(`(() => {
     const cards = [...document.querySelectorAll('#local-results article')];
     const policies = ${JSON.stringify(baseline.policies)};
-    return cards.length === 16 && cards.every((card, i) => {
+    return cards.length === 17 && cards.every((card, i) => {
       const policy = policies[i];
       return card.querySelector('h2').textContent === policy.policy_name &&
         card.textContent.includes('来源已核验') === (policy.verification_status === 'verified') &&
@@ -175,13 +175,14 @@ try {
   check('两种模式均无快捷筛选与高级筛选', await js(`[...document.querySelectorAll('.search-shell button')]
     .map(button => button.textContent.trim()).every(label =>
       ['搜索','已收录政策','联网搜索','重试加载','重试搜索'].includes(label))`));
-  check('16 条政策图标可按场景区分，SVG 已定义且未知类别回退到文件', await js(`(() => {
+  check('17 条政策图标可按场景区分，SVG 已定义且未知类别回退到文件', await js(`(() => {
     const expected = {
       gz_elderly_001: 'assessment', gz_elderly_002: 'community', gz_elderly_003: 'meals',
       gz_elderly_004: 'home-visit', gz_elderly_005: 'bed', gz_elderly_006: 'access',
       gz_elderly_007: 'wellness', gz_elderly_008: 'cognition', gz_elderly_009: 'care-cover',
       gz_elderly_010: 'allowance', fs_med_001: 'medical', fs_med_002: 'family',
       fs_med_003: 'critical-cover', fs_med_004: 'outpatient', fs_med_005: 'relief', fs_med_006: 'supplement',
+      fs_care_001: 'file',
     };
     return [...document.querySelectorAll('#local-results article')].every(card => {
       const href = card.querySelector('.result-icon use').getAttribute('href');
@@ -208,19 +209,19 @@ try {
     } finally { long.remove(); empty.remove(); }
   })()`));
   await field('#local-query', '佛山');
-  check('本地关键词匹配 6 条佛山政策', await js('document.querySelectorAll("#local-results article").length === 6'));
+  check('本地关键词匹配 7 条佛山政策', await js('document.querySelectorAll("#local-results article").length === 7'));
   if (refinement) await screenshot('local-foshan-320');
   await click('#local-results a');
   await wait('location.pathname === "/policy.html"');
   await wait(found('[data-back]'));
   check('本地详情保留查政策选中项', await js(found('.pf-global-nav [data-tab=search][aria-current]')));
   await js('history.back()');
-  await wait(contains('#local-status', '6 条'));
+  await wait(contains('#local-status', '7 条'));
   await js('history.forward()');
   await wait(found('[data-back]'));
   check('浏览器前进恢复政策详情', await js('location.pathname === "/policy.html"'));
   await click('[data-back]');
-  await wait(contains('#local-status', '6 条'));
+  await wait(contains('#local-status', '7 条'));
   check('原政策详情返回查政策并恢复关键词', await js('document.querySelector("#local-query").value === "佛山"'));
   await field('#local-query', '不存在的关键词');
   check('本地空结果有提示', await js(contains('#local-status', '未找到')));
@@ -246,13 +247,16 @@ try {
   await wait(contains('#web-status', '正在搜索'));
   await js('document.querySelector("#web-form").requestSubmit()');
   await screenshot('loading-320');
-  await wait(contains('#web-status', '模拟演示 · 共找到 5 条'));
+  await wait(contains('#web-status', '模拟搜索 · 共找到 5 条')); // V3.4 联网搜索状态文案更新
   check('回车主动搜索一次，加载中重复提交被拦截', searchCount() === 1);
-  check('五种来源和待核实可辨，缺失日期隐藏', await js(`(() => {
+  check('五种来源和可辨状态，缺失日期隐藏', await js(`(() => {
     const cards = [...document.querySelectorAll('#web-results article')];
     const labels = ['政府政策文件','政策解读','政府部门资讯','第三方资讯','来源待确认'];
-    return cards.length === 5 && cards.every((card, i) => card.textContent.includes(labels[i]) &&
-      card.textContent.includes('待核实') && !card.textContent.includes('网页发布'));
+    // V3.4 状态徽标：官方线索待核实 / 第三方参考 / 来源待判定
+    return cards.length === 5 && cards.every((card, i) => card.textContent.includes(labels[i])) &&
+      cards[0].textContent.includes('官方线索待核实') && cards[3].textContent.includes('第三方参考') &&
+      cards[4].textContent.includes('来源待判定') &&
+      cards.every(card => !card.textContent.includes('网页发布'));
   })()`));
   check('政府站与第三方样式有别，摘要、实际关键词与数量可读', await js(`(() => {
     const official = document.querySelector('.web-result .badge.official');
@@ -323,6 +327,7 @@ try {
   ]) {
     await click('.pf-global-nav [data-tab=' + tab + ']');
     await wait(found(marker));
+    await wait(`location.pathname === '${path}' && document.querySelector('.pf-global-nav [aria-current]')?.dataset.tab === '${tab}'`);
     check('五栏真实目标及当前项：' + tab, await js(`location.pathname === '${path}' &&
       document.querySelectorAll('.pf-global-nav a').length === 5 &&
       document.querySelector('.pf-global-nav [aria-current]')?.dataset.tab === '${tab}'`));
@@ -338,6 +343,7 @@ try {
   await wait(found('#mineMembers[href]'));
   await click('#mineMembers');
   await wait(found('#fuAddMember'));
+  await js('document.querySelector(".fu-add-member").open=true'); // V3.4 添加成员收进折叠面板，展开后可交互
   const memberName = 'V3.3合成成员' + Date.now();
   await field('#fuAddMember [name=name]', memberName);
   await field('#fuAddMember [name=relation]', '父亲', 'change');
@@ -361,9 +367,12 @@ try {
   await wait(found('#conversation[open]'));
   await field('#chat textarea', '请问办理医疗救助前需要核对哪些条件？');
   await click('#chat button');
-  await wait('document.querySelector("#chat-log article")?.textContent.length > 500');
-  await click('.chat-answer-full summary');
-  await wait(found('.chat-answer-full[open]'));
+  // V3.4 追问答复改为官方依据式结构化摘要（含引用依据），不再是 500+ 字长答复
+  await wait(found('#chat-log article'));
+  check('UX-04：追问返回官方依据式答复且附引用依据', await js(
+    'document.querySelector("#chat-log article")?.textContent.includes("查看引用依据")'));
+  await js('document.querySelector("#chat-log article details.optional")?.setAttribute("open","")');
+  await wait(found('#chat-log article details.optional[open]'));
   const nextVisible = `(() => {
     const button = document.querySelector('#selected-next');
     if (!button || button.disabled) return false;

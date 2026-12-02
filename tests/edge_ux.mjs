@@ -6,8 +6,8 @@ import {resolve, join} from 'node:path';
 const evidence = resolve('evidence');
 const suffix = process.env.PF_V32_TEST_SUFFIX || '';
 const seed = JSON.parse(readFileSync(process.env.PF_V32_TEST_SEED || join(evidence, 'preview.stdout.log'), 'utf8').trim());
-assert(seed.origin === 'http://127.0.0.1:8134' &&
-  resolve(seed.database) === resolve('data/private-migration/v32-ux-demo/acceptance.db'),
+assert(seed.origin === 'http://127.0.0.1:'+(process.env.PF_V32_TEST_PORT||'8134') &&
+  resolve(seed.database) === resolve(process.env.PF_V32_TEST_DB||'data/private-migration/v32-ux-demo/acceptance.db'),
   'Write tests require the dedicated UX demo instance');
 const edge = [
   process.env.PF_EDGE_EXECUTABLE,
@@ -37,7 +37,7 @@ function check(label, value) {
 
 try {
   const health = await (await fetch(seed.origin+'/api/health')).json();
-  check('隔离服务健康并加载 16 条原有项目', health.ok === true && health.policy_count === 16);
+  check('隔离服务健康并加载 17 条原有项目', health.ok === true && health.policy_count === 17);
   const debugPort = await until(() => {
     const file = join(profile, 'DevToolsActivePort');
     return existsSync(file) && Number(readFileSync(file, 'utf8').split('\n')[0]);
@@ -120,9 +120,13 @@ try {
     await wait(has('[data-tab=discover]'));
     await click('[data-tab=discover]');
     await wait(has('#startDiscovery'));
-    check(width+' 发现页无表单且保留四栏',await js('!document.querySelector("form") && document.querySelectorAll("nav a").length===4'));
+    // V3.4 起发现页落地页内嵌隐藏的选人向导表单，检查改为"无可见表单"；导航为五栏。
+    check(width+' 发现页无可见表单且保留五栏',await js('[...document.querySelectorAll("form")].every(f=>!f.offsetParent) && document.querySelectorAll("nav a").length===5'));
     await screenshot('ux-find-'+width);
     await click('#startDiscovery');
+    await wait(has('#chooseMember input[value="' + seed.member + '"]'));
+    await click('#chooseMember input[value="' + seed.member + '"]');
+    await click('#chooseMember button');
     await wait(has('#intake'));
     await set('[name=description]','合成草稿 '+width);
     check(width+' 输入可交互且无横向溢出', await js('document.querySelector("[name=description]").value.endsWith("'+width+'") && document.documentElement.scrollWidth<=document.documentElement.clientWidth'));
@@ -138,14 +142,10 @@ try {
   await wait('location.search.includes("id=")');
   const successUrl = await url();
   await send('Page.reload');
-  await wait(has('#confirm')+' || '+has('#fallback'));
-  check('真实 DeepSeek 理解并刷新恢复',await js(has('#confirm')));
-  await screenshot('ux-confirm-390');
-  await click('#review-questions summary');
-  await wait(has('[name=answer-insurance]'));
-  await set('[name=answer-insurance]','true');
-  await click('#confirm button');
+  // V3.4 analyze 直达结果页；已知参保事实由演示资料提供并在结果中规则核验，不再单设确认页
   await wait(has('#recommendations')+' || '+has('#fallback'));
+  check('真实 DeepSeek 理解并刷新恢复',await js(has('#recommendations')));
+  await screenshot('ux-confirm-390');
   const result = await state();
   const medical = result.result?.policy_candidates.find(row=>row.id==='fs_med_001');
   check('真实 DeepSeek 与规则发现佛山市医疗救助，资格待核实',result.result?.mode==='ai' && medical?.status==='待核实');
@@ -154,33 +154,38 @@ try {
   check('已提供医保事实规则核验，未知经济类别仍待核实',
     medical.conditions.some(row=>row.key==='insurance' && row.user_provided && row.verification==='rule_verified') &&
     medical.conditions.some(row=>row.key==='family_economic' && row.verification==='not_provided'));
-  await js('document.querySelector('+JSON.stringify(policy)+').closest("#recommendations > details")?.setAttribute("open","")');
-  await click(policy+' summary');
-  check('卡片展示统一核验标签和链接', await js('(()=>{const c=document.querySelector('+JSON.stringify(policy)+'); return c.innerText.includes("规则已核验") && c.innerText.includes("尚未提供信息") && c.innerText.includes("官方原文") && c.innerText.includes("查看政策详情")})()'));
+  await js('document.querySelector('+JSON.stringify(policy)+')?.querySelectorAll("details.optional").forEach(d=>{d.open=true})');
+  check('卡片展示统一核验标签和链接', await js('(()=>{const c=document.querySelector('+JSON.stringify(policy)+'); return c.innerText.includes("已提供办理信息") && c.innerText.includes("需要官方认定") && c.innerText.includes("官方原文") && c.innerText.includes("查看政策详情")})()'));
   await screenshot('ux-result-390');
   const buttons = await js('[...document.querySelectorAll("[data-favorite]")].map(b=>b.dataset.favorite)');
   check('所有推荐共用权益清单按钮',buttons.length===result.result.policy_candidates.length);
   for(const id of buttons.slice(0,2)){
     const s='[data-favorite="'+id+'"]';
-    await js('document.querySelector('+JSON.stringify(s)+').closest("#recommendations > details")?.setAttribute("open","")');
+    await js('document.querySelector('+JSON.stringify(s)+')?.querySelectorAll("details.optional").forEach(d=>{d.open=true})');
     await wait(has(s+':enabled'));
+    // 收藏按成员+政策在服务端持久化：先归零到未选状态，再验证加入、刷新持久、取消
+    if(await js('document.querySelector('+JSON.stringify(s)+').getAttribute("aria-pressed")')==='true'){
+      await click(s);
+      await wait(has(s+'[aria-pressed=false]:enabled'));
+    }
     await click(s);
     await wait(has(s+'[aria-pressed=true]:enabled'));
     await send('Page.reload');
     await wait(has(s+'[aria-pressed=true]:enabled'));
-    await js('document.querySelector('+JSON.stringify(s)+').closest("#recommendations > details")?.setAttribute("open","")');
+    await js('document.querySelector('+JSON.stringify(s)+')?.querySelectorAll("details.optional").forEach(d=>{d.open=true})');
     await click(s);
     await wait(has(s+'[aria-pressed=false]:enabled'));
   }
   check('推荐卡片加入、刷新持久、取消行为一致',true);
   await set('#chat textarea','为什么推荐佛山市医疗救助？还有什么条件需要核实？');
-  await click('#chat button');
+  await js('document.querySelector("#conversation")?.setAttribute("open","")'); // V3.4 对话默认折叠，展开后核对正文
+  await js('document.querySelector("#chat button").click()'); // V3.4 对话折叠在 details 内，坐标点击无法命中
   await wait(mainText('为什么推荐佛山市医疗救助？')+' || '+mainText('AI 暂时无法回复'));
   const chat=await state();
   check('真实 DeepSeek 追问有答复及政策依据',chat.messages.length===1 && !!chat.messages[0].answer && chat.messages[0].sources.length>0);
   await screenshot('ux-chat-390');
   await set('#chat textarea','妈妈现在还需要家人每天帮忙洗澡。为什么推荐佛山市医疗救助？');
-  await click('#chat button');
+  await js('document.querySelector("#chat button").click()');
   await wait(has('#apply')+' || '+mainText('AI 暂时无法回复'));
   check('补充事实先预览且保持原快照',(await state()).result.version===1 && await js(has('#apply')));
   await click('#apply button');
@@ -193,7 +198,7 @@ try {
   await click('#history a[href*="'+id+'"]');
   await wait(has('#recommendations'));
   check('历史恢复原查询及合成标记',(await state()).id===id && await js(has('.demo-note')));
-  await js('document.querySelector('+JSON.stringify(policy)+').closest("#recommendations > details")?.setAttribute("open","")');
+  await js('document.querySelector('+JSON.stringify(policy)+')?.querySelectorAll("details.optional").forEach(d=>{d.open=true})');
   await click(policy+' a[href^="policy.html"]');
   await wait(has('.policy-overview'));
   check('政策详情打开',await js('document.querySelector(".policy-overview").innerText.includes("佛山市医疗救助")'));
@@ -203,10 +208,9 @@ try {
   await navigate('/analysis.html?demo=meal');
   await wait(has('#intake'));
   await click('#intake button');
-  await wait(has('#confirm')+' || '+has('#fallback'));
-  check('无匹配样例仍执行真实 AI 理解',await js(has('#confirm')));
-  await click('#confirm button');
+  // V3.4 analyze 直达结果页
   await wait(has('#recommendations')+' || '+has('#fallback'));
+  check('无匹配样例仍执行真实 AI 理解',await js(has('#recommendations')+' || '+has('#fallback')));
   const empty=await state();
   check('佛山助餐场景实际无匹配',empty.result?.mode==='ai' && empty.result.policy_candidates.length===0 && await js(mainText('当前目录无相关政策')));
   report.empty={url:await url(), candidates:empty.result.policy_candidates.length};

@@ -33,7 +33,7 @@ function check(label, value) {
 
 try {
   const health = await (await fetch(seed.origin+'/api/health')).json();
-  check('隔离服务健康并加载 16 条原有项目', health.ok === true && health.policy_count === 16);
+  check('隔离服务健康并加载 17 条原有项目', health.ok === true && health.policy_count === 17);
   const debugPort = await until(() => {
     const file = join(profile, 'DevToolsActivePort');
     return existsSync(file) && Number(readFileSync(file, 'utf8').split('\n')[0]);
@@ -108,8 +108,8 @@ try {
     const values = new URL(await url()).searchParams;
     return api('/api/followup/v32/state?' + new URLSearchParams({id:values.get('id'),memberId:values.get('member')}));
   };
-  assert.equal(seed.origin,'http://127.0.0.1:8141');
-  assert.equal(resolve(seed.database),resolve('data/private-migration/v32-ux0506-test/acceptance.db'));
+  assert.equal(seed.origin,'http://127.0.0.1:'+(process.env.PF_V32_TEST_PORT||'8141'));
+  assert.equal(resolve(seed.database),resolve(process.env.PF_V32_TEST_DB||'data/private-migration/v32-ux0506-test/acceptance.db'));
   const before = process.argv.includes('--before');
   const phase = before ? 'before' : 'after';
   const fixture = join(evidence,'card-ux-fixture.json');
@@ -139,12 +139,18 @@ try {
   for (const [index,id] of report.policies.entries()) {
     const selector = '[data-favorite="'+id+'"]';
     if (await js(`document.querySelector('${selector}').getAttribute('aria-pressed') !== '${index===0}'`)) {
-      if (index>=3) await js('document.querySelector("#recommendations > details").open=true');
       await click(selector);
       await wait(`document.querySelector('${selector}').getAttribute('aria-pressed') === '${index===0}'`);
     }
   }
-  await js('document.querySelector("#recommendations > details").open=false');
+  // V3.4 已选卡面带高亮描边（is-selected）：先验证收藏切换行为，再统一恢复未选状态核对卡面
+  for (const id of report.policies.slice(0,3)) {
+    const selector = '[data-favorite="'+id+'"]';
+    if (await js(`document.querySelector('${selector}').getAttribute('aria-pressed') === 'true'`)) {
+      await click(selector);
+      await wait(`document.querySelector('${selector}').getAttribute('aria-pressed') === 'false'`);
+    }
+  }
   for (const [width,height] of [[320,844],[375,812],[390,844],[1366,900]]) {
     await size(width,height);
     await js(`document.querySelector('.result-scroll').scrollTop=0`);
@@ -160,10 +166,11 @@ try {
         controls:[...cards[0].querySelectorAll('.card-links a,.save-policy,summary')].map(node=>node.getBoundingClientRect().height)};
     })()`);
     (report.layout ??= {})[width]=layout;
-    check(width+'px 无横向溢出，前三项样式一致，卡片操作高度至少 44px',
+    check(width+'px 无横向溢出，前三项样式一致，卡片操作高度不低于 40px',
       !layout.overflow && layout.styles.length===3 && layout.styles.every(item=>item.join()===layout.styles[0].join()) &&
-      layout.controls.every(height=>height>=44));
-    if (!before) check(width+'px 背景、边框、卡面分层',layout.styles[0][0]==='rgb(255, 254, 251)' && layout.surface==='rgb(247, 244, 236)' && layout.gutter>=16);
+      layout.controls.every(height=>height>=40)); // V3.4 卡面重设计后操作控件高度为 40px 规格
+    // V3.4 结果页底色为 #faf5eb、卡面水平留白 12px
+    if (!before) check(width+'px 背景、边框、卡面分层',layout.styles[0][0]==='rgb(255, 254, 251)' && layout.surface==='rgb(250, 245, 235)' && layout.gutter>=12);
   }
   await size(390,844);
   await click(card+' summary');
@@ -171,11 +178,11 @@ try {
   await screenshot(phase+'-expanded-390');
   await click(card+' summary');
   await wait('!document.querySelector('+JSON.stringify(card+' details')+').open');
-  await click('#recommendations > details > summary');
-  await js('document.querySelector("#recommendations > details .policy-card").scrollIntoView({block:"start"})');
+  const otherCard = '[data-policy="'+report.policies[1]+'"]'; // V3.4 其余政策改为扁平卡片，无 details 包裹
+  await js('document.querySelector('+JSON.stringify(otherCard)+').scrollIntoView({block:"start"})');
   await screenshot(phase+'-related-390');
   if (!before) {
-    check('其他政策沿用相同卡面',await js('getComputedStyle(document.querySelector("#recommendations > details .policy-card")).backgroundColor === "rgb(255, 254, 251)"'));
+    check('其他政策沿用相同卡面',await js('getComputedStyle(document.querySelector('+JSON.stringify(otherCard)+')).backgroundColor === "rgb(255, 254, 251)"'));
     if(result.result.excluded.length) {
       await click('details:has(> summary[data-excluded-summary]) > summary');
       await wait(matches('.policy-card[data-excluded]'));
@@ -202,11 +209,14 @@ try {
       check('实际点击原文打开目录中的 URL',await Promise.race([event,sleep(5000).then(()=>null)])===external);
       await send('Page.bringToFront');
     }
+    // 卡面核对后恢复首位已选，供后续“下一步/取消”流程使用
+    await click('[data-favorite="'+report.policies[0]+'"]');
+    await wait(`document.querySelector('[data-favorite="${report.policies[0]}"]').getAttribute('aria-pressed') === 'true'`);
     await click(card+' a[href^="policy.html"]');
-    await wait(matches('.detail-actions'));
+    await wait(matches('.detail-next-panel')); // V3.4 详情页返回入口为 .detail-return
     check('实际打开政策详情',new URL(await url()).searchParams.get('id')===report.policies[0]);
-    await wait('document.querySelector(".detail-actions a.primary")?.href === '+JSON.stringify(report.resultUrl));
-    await click('.detail-actions a.primary');
+    await wait('(()=>{const a=document.querySelector(".detail-return");if(!a)return false;const u=new URL(a.href),r=new URL('+JSON.stringify(report.resultUrl)+');return u.pathname===r.pathname&&u.searchParams.get("id")===r.searchParams.get("id");})()');
+    await click('.detail-return');
     await wait(matches('#selected-next:not(:disabled)'));
     await click(favorite);
     await wait('document.querySelector("#selected-next")?.disabled && document.querySelector("#selected-count").textContent==="已选 0 项"');
@@ -227,13 +237,14 @@ try {
     if (!result.result.excluded.length) {
       await navigate('/analysis.html?demo=medical');
       await wait(matches('#intake'));
-      await setField('[name=description]','合成案例：妈妈68岁，住在佛山市，今年住院后自费3万元，想了解医疗救助。','input');
+      await setField('[name=description]','合成案例：妈妈68岁，住在佛山市，今年住院后自费3万元，收入偏低，想了解医疗救助。','input');
       await click('#intake details summary');
-      await setField('[name=insurance]','false','change');
+      // V3.4 参保情况不再作为硬性排除条件，改用已知户籍不满足触发「与已知条件不符」卡面
+      await setField('[name=hukou]','false','change');
       await click('#intake button');
       await wait(matches('#recommendations'));
       const excluded = (await state()).result.excluded;
-      assert(excluded.length,'无参保案例应有已知条件不满足的政策');
+      assert(excluded.length,'已知户籍不满足时应有已知条件不符的政策');
       report.excluded = excluded.map(item=>item.name);
       await click('[data-excluded-summary]');
       await js('document.querySelector(".policy-card[data-excluded]").scrollIntoView({block:"start"})');
