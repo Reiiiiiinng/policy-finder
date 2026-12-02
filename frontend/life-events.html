@@ -1,0 +1,115 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#fdfaf5"><title>家庭生活事件 · 政策找人</title><link rel="stylesheet" href="assets/ui-foundation.css"><link rel="stylesheet" href="assets/life-events.css"><link rel="stylesheet" href="assets/pf-simple-mode.css"><script src="assets/pf-service-v3-activation.js"></script><script src="assets/pf-simple-mode.js"></script><link rel="stylesheet" href="assets/navigation.css"><script src="assets/navigation-policy.js"></script></head><body><main class="app le-app">
+<header class="le-hero">
+  <div class="le-hero-row">
+    <div>
+      <h1>家庭生活事件</h1>
+      <p>记录家里发生的变化，系统据此主动发现可能新增的权益。事件只有您确认后才会用于权益分析。</p>
+    </div>
+    <button type="button" id="simpleModeToggle" class="le-btn" aria-pressed="false">简明模式</button>
+  </div>
+</header>
+
+<section class="le-member" aria-label="选择家庭成员">
+  <label for="memberSelect">为哪位成员记录？</label>
+  <select id="memberSelect" aria-label="选择家庭成员"></select>
+  <span id="memberNote" class="le-note" role="status"></span>
+</section>
+
+<section class="le-form-card" aria-labelledby="leFormTitle">
+  <h2 id="leFormTitle">记录一个生活事件</h2>
+  <form id="eventForm">
+    <div class="le-field">
+      <label for="eventType">事件类型</label>
+      <select id="eventType" required aria-required="true"></select>
+    </div>
+    <div class="le-field">
+      <label for="eventDesc">发生了什么</label>
+      <textarea id="eventDesc" maxlength="500" rows="3" required aria-required="true"
+        placeholder="例如：父亲最近退休了，家庭收入比之前少了一些。"></textarea>
+      <span class="le-hint">您的描述会标记为「用户陈述」，未经官方核实，不会当作已确认的事实。</span>
+    </div>
+    <div class="le-row">
+      <div class="le-field">
+        <label for="eventDate">发生时间（可选）</label>
+        <input type="date" id="eventDate">
+      </div>
+      <div class="le-field">
+        <label for="eventRegion">主要涉及地区</label>
+        <select id="eventRegion">
+          <option value="">暂不确定</option>
+          <option value="广州市">广州市</option>
+          <option value="佛山市">佛山市</option>
+        </select>
+      </div>
+    </div>
+    <div class="le-actions">
+      <button type="submit" id="saveEvent" class="le-primary">保存事件</button>
+      <span id="formStatus" class="le-status" role="status" aria-live="polite"></span>
+    </div>
+  </form>
+</section>
+
+<section aria-labelledby="leListTitle">
+  <div class="le-heading"><h2 id="leListTitle">已记录的事件</h2><span id="eventCount" role="status"></span></div>
+  <div id="eventList" aria-busy="true"></div>
+  <p id="eventEmpty" class="le-empty" hidden>还没有记录生活事件。上面记录一条，比如「父亲最近退休了」。</p>
+  <details id="withdrawnBox" class="le-withdrawn" hidden>
+    <summary>已撤销的事件</summary>
+    <div id="withdrawnList"></div>
+  </details>
+</section>
+
+<section class="le-form-card" aria-labelledby="leMaterialsTitle">
+  <h2 id="leMaterialsTitle">家庭材料清单</h2>
+  <p class="le-hint">按成员整理材料，同一份材料可在多个政策事项中引用，减少重复准备。复用只代表少整理一次，不代表不同部门必然接受相同材料。</p>
+  <form id="materialForm">
+    <div class="le-row">
+      <div class="le-field">
+        <label for="materialName">材料名称</label>
+        <input type="text" id="materialName" maxlength="120" required aria-required="true" placeholder="例如：低保证明">
+      </div>
+      <div class="le-field">
+        <label for="materialPurpose">用途（可选）</label>
+        <input type="text" id="materialPurpose" maxlength="120" placeholder="例如：医疗救助申请">
+      </div>
+      <div class="le-field">
+        <button type="submit" id="saveMaterial" class="le-primary">添加材料</button>
+      </div>
+    </div>
+  </form>
+  <p id="materialStatus" class="le-status" role="status" aria-live="polite"></p>
+  <div id="materialList" aria-busy="true"></div>
+  <p id="materialEmpty" class="le-empty" hidden>还没有登记材料。上面添加一份，办理时可以直接引用。</p>
+</section>
+
+<section class="le-impact-card" aria-labelledby="leImpactTitle">
+  <h2 id="leImpactTitle">权益影响分析</h2>
+  <p class="le-hint">基于已确认的事件，用规则引擎核对两个城市已收录政策。结论不含资格认定，最终以主管部门核定为准。</p>
+  <div class="le-row">
+    <div class="le-field">
+      <label for="impactRegion">分析地区</label>
+      <select id="impactRegion">
+        <option value="广州市">广州市</option>
+        <option value="佛山市">佛山市</option>
+      </select>
+    </div>
+    <div class="le-field">
+      <label for="impactAge">成员年龄（可选）</label>
+      <input type="number" id="impactAge" min="0" max="120" inputmode="numeric">
+    </div>
+    <div class="le-field">
+      <button type="button" id="runImpact" class="le-primary">分析可能新增的权益</button>
+    </div>
+  </div>
+  <p id="impactStatus" class="le-status" role="status" aria-live="polite"></p>
+  <div id="impactScenes" class="le-scene-chips" aria-label="命中的生活场景"></div>
+  <div id="impactResults" aria-busy="false"></div>
+  <p id="impactEmpty" class="le-empty" hidden>没有匹配到已收录政策。可以先补充成员年龄或确认更多事件。</p>
+</section>
+
+<p class="le-disclaimer">生活事件与权益提示仅用于初步发现，不构成资格认定；办理条件与材料以官方文件和主管部门核定为准。</p>
+</main>
+<script src="assets/pf-ns.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/followup-client.js"></script>
+<script src="assets/life-events.js"></script></body></html>

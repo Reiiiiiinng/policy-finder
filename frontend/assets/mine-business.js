@@ -50,6 +50,7 @@ window.PFMine = (() => {
           ${service('mineLogs', '咨询与办理记录', '咨询和办理进度', draw('records'))}
           ${service('mineHistory', '查询历史', '找回之前的查询', icon('clock'))}
           ${service('mineMembers', '家庭成员管理', '添加或编辑成员', draw('family'))}
+          ${service('mineLifeEvents', '家庭生活事件', '记录家里发生的变化，主动发现新权益', icon('compass'))}
           ${service('minePending', '待核实清单', '需要继续确认的事项', icon('check-circle'))}
         </div>
         <details class="mine-disclosure" id="mineFavorites"><summary>权益清单 ${chevron}</summary></details>
@@ -103,6 +104,7 @@ window.PFMine = (() => {
     find('#mineLogs').href = follow('logs');
     find('#mineMembers').href = follow('members');
     find('#minePending').href = follow('list');
+    find('#mineLifeEvents').href = scoped('life-events.html');
     const history = find('#mineHistory');
     const aiHistory = history.cloneNode(true);
     aiHistory.id = 'mineAiHistory';

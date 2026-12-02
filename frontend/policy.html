@@ -462,6 +462,7 @@
         ${qBlock(5,'待确认条件',needConfirm,'is-warm')}
         ${(materials.length||steps.length)?qBlock(6,'办理材料及办理方式',materialHTML+(steps.length?needProcess:'')):''}
         ${sourceCard}
+        <section class="trust-card" id="verificationHistory"><h2>核验历史</h2><p class="tc-note">正在读取核验记录…</p></section>
         <p class="notice warn detail-disclaimer">政策收录和初步匹配不代表符合申请资格，最终由主管部门核实。</p>
       </section>
       ${PFPolicyActions.render()}
@@ -470,8 +471,40 @@
     PFPolicyActions.bind(p);
 
     bindSave(p);
+    mountVerificationHistory(p.policy_id, p.region && p.region.scope);
     mountRelationStrip();
     applySvcFocus();
+  }
+
+  // V4.0：政策核验历史（只追加审计记录）。来源为用户/维护者显式提交的 v40 核验记录，
+  // 与上方政策库静态 verification.status 区分展示；首次记录与后续核验均可追溯。
+  function mountVerificationHistory(policyId, region) {
+    const host = document.getElementById('verificationHistory');
+    if (!host || !policyId) { if (host) host.hidden = true; return; }
+    const params = new URLSearchParams({ policyId: String(policyId) });
+    if (region) params.set('region', String(region));
+    const statusLabels = { verified: '已核验', to_verify: '待核验', expired: '已过期', superseded: '已被替代', unreachable: '来源无法访问' };
+    fetch('/api/followup/v40/policy-verification?' + params, { cache: 'no-store' })
+      .then(response => response.json())
+      .then(data => {
+        const records = (data && data.records) || [];
+        if (!records.length) {
+          host.innerHTML = '<h2>核验历史</h2><p class="tc-note">暂无人工提交的核验记录。政策当前状态以上方「核验状态」为准；来源无法访问时应标记「来源无法访问」，不得自动判定有效。</p>';
+          return;
+        }
+        host.innerHTML = '<h2>核验历史（只追加，不可覆盖）</h2><ul>' + records.map(rec => {
+          const prev = rec.previousStatus ? (statusLabels[rec.previousStatus] || rec.previousStatus) : '首次记录';
+          const next = statusLabels[rec.newStatus] || rec.newStatus;
+          const evidence = rec.evidenceUrl
+            ? ' · <a href="' + escapeHtml(rec.evidenceUrl) + '" target="_blank" rel="noopener">核验依据</a>' : '';
+          const note = rec.note ? ' · ' + escapeHtml(rec.note) : '';
+          return '<li>' + escapeHtml(new Date(rec.createdAt).toLocaleString('zh-CN'))
+            + ' · ' + escapeHtml(prev) + ' → ' + escapeHtml(next) + evidence + note + '</li>';
+        }).join('') + '</ul>';
+      })
+      .catch(() => {
+        host.innerHTML = '<h2>核验历史</h2><p class="tc-note">核验历史读取失败，请稍后重试。政策当前状态以上方「核验状态」为准。</p>';
+      });
   }
 
   async function bindSave(pol) {

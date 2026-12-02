@@ -156,3 +156,17 @@
   .followup { max-width: 740px; padding-inline: 28px; }
   #official-channels { scroll-margin-top: 64px; }
 }
+
+/* V4.0 家庭服务效率指标（绿智共生）：真实记录统计，数字卡简洁呈现 */
+.fu-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+.fu-metric {
+  display: flex; flex-direction: column; gap: 2px; align-items: center;
+  padding: 12px 6px; border: 1px solid var(--fu-border, #d8e3cf); border-radius: 10px;
+  background: #f3f8ee; min-height: 64px; justify-content: center;
+}
+.fu-metric strong { font-size: 26px; line-height: 1.1; color: #2f6b2a; }
+.fu-metric span { font-size: 13px; color: #4a5a44; text-align: center; }
+@media (max-width: 360px) {
+  .fu-metrics { grid-template-columns: repeat(2, 1fr); }
+  .fu-metric strong { font-size: 22px; }
+}

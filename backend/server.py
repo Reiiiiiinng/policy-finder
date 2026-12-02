@@ -638,6 +638,22 @@ def _run_followup(handler, method, path):
             if path.startswith("/api/followup/v32/"):
                 import household_analysis
                 return _json(handler, household_analysis.dispatch(method, path, payload))
+            if path.startswith("/api/followup/v40/"):
+                import family_materials
+                import life_events
+                import policy_verification
+                # GET 时 payload 已由查询参数构成，同时作为 list 过滤条件。
+                query = payload if method == "GET" else None
+                remainder = path[len("/api/followup/v40/"):]
+                head = remainder.split("/")[0]
+                if head == "materials":
+                    return _json(handler, family_materials.dispatch(method, remainder, payload, query=query))
+                if head == "metrics":
+                    import service_metrics
+                    return _json(handler, service_metrics.dispatch(method, remainder, payload, query=query))
+                if head == "policy-verification":
+                    return _json(handler, policy_verification.dispatch(method, remainder, payload, query=query))
+                return _json(handler, life_events.dispatch(method, remainder, payload, query=query))
             return _json(handler, dispatch(method, path, payload, match=_query_match))
     except FollowupError as exc:
         return _json(handler, {"error": exc.code, "detail": str(exc)}, exc.status)

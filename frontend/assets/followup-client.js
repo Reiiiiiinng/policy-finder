@@ -82,6 +82,7 @@ window.PFBusiness = (() => {
     consultationSources,
     consultationSourceLabel: type => Object.hasOwn(consultationSources, type) ? consultationSources[type] : '来源未分类',
     enabled, query, queryId, plan, overview, members, favorites,
+    request, write,
     consultation: (id, memberId) => scoped('consultations/', id, memberId),
     batch: id => request('batches/' + encodeURIComponent(id)),
     history(id, attempt, memberId) {

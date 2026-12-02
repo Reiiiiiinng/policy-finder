@@ -258,6 +258,64 @@ MIGRATIONS = (
     );
     CREATE INDEX household_draft_scope ON household_drafts(user_id,member_id,scenario,updated_at);
     """,
+    """
+    CREATE TABLE life_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        member_id TEXT NOT NULL,
+        event_type TEXT NOT NULL CHECK (event_type IN (
+            'retirement', 'age_stage', 'income_drop', 'illness', 'hospital_expense',
+            'mobility_decline', 'long_term_care', 'living_alone_change', 'unemployment',
+            'household_change', 'relocation', 'memory_decline', 'meal_difficulty')),
+        occurred_at TEXT CHECK (occurred_at IS NULL OR occurred_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+        description TEXT NOT NULL CHECK (length(description) <= 500),
+        source TEXT NOT NULL CHECK (source IN ('user_stated', 'system_inferred', 'official')),
+        user_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (user_confirmed IN (0, 1)),
+        related_fields_json TEXT CHECK (related_fields_json IS NULL OR json_valid(related_fields_json)),
+        region TEXT CHECK (region IS NULL OR region IN ('广州市', '佛山市')),
+        withdrawn_at INTEGER,
+        revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        FOREIGN KEY (member_id, user_id) REFERENCES members(id, user_id)
+    );
+    CREATE INDEX life_events_member ON life_events(user_id, member_id, updated_at);
+    CREATE TABLE member_materials (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        member_id TEXT NOT NULL,
+        name TEXT NOT NULL CHECK (length(name) <= 120),
+        purpose TEXT,
+        prepared INTEGER NOT NULL DEFAULT 0 CHECK (prepared IN (0, 1)),
+        needs_update INTEGER NOT NULL DEFAULT 0 CHECK (needs_update IN (0, 1)),
+        revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        FOREIGN KEY (member_id, user_id) REFERENCES members(id, user_id)
+    );
+    CREATE INDEX member_materials_member ON member_materials(user_id, member_id, updated_at);
+    CREATE TABLE task_materials (
+        task_id TEXT NOT NULL,
+        material_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (task_id, material_id),
+        FOREIGN KEY (task_id) REFERENCES plan_tasks(id),
+        FOREIGN KEY (material_id) REFERENCES member_materials(id)
+    );
+    CREATE TABLE policy_verification_log (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        policy_id TEXT NOT NULL,
+        region TEXT NOT NULL,
+        previous_status TEXT,
+        new_status TEXT NOT NULL,
+        evidence_url TEXT,
+        note TEXT CHECK (note IS NULL OR length(note) <= 500),
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX policy_verification_log_policy
+        ON policy_verification_log(user_id, policy_id, region, created_at);
+    """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

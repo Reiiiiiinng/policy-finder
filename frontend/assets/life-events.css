@@ -1,0 +1,155 @@
+/* 家庭生活事件页（V4.0）。沿用绿色纸白视觉体系，字号与触控目标按适老化基线。 */
+:root {
+  --le-green: #2e7d5b;
+  --le-green-dark: #1f5c41;
+  --le-green-soft: #e7f2ec;
+  --le-paper: #fdfaf5;
+  --le-ink: #26322c;
+  --le-ink-soft: #5b6b63;
+  --le-line: #d8e3dc;
+  --le-warn: #8a5b1f;
+  --le-warn-soft: #f6ecd9;
+}
+.le-app {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px 16px calc(88px + env(safe-area-inset-bottom));
+  background: var(--le-paper);
+  color: var(--le-ink);
+  font-size: 16px;
+  line-height: 1.6;
+}
+.le-hero h1 { font-size: 24px; margin: 8px 0 4px; color: var(--le-green-dark); }
+.le-hero p { margin: 0 0 8px; color: var(--le-ink-soft); }
+.le-hero-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.le-hero-row .le-btn { flex: none; }
+.le-member, .le-form-card, .le-impact-card {
+  background: #fff;
+  border: 1px solid var(--le-line);
+  border-radius: 14px;
+  padding: 16px;
+  margin: 14px 0;
+}
+.le-member label, .le-field label { display: block; font-weight: 600; margin-bottom: 6px; }
+.le-member select, .le-field select, .le-field textarea, .le-field input {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  font-size: 16px;
+  border: 1px solid var(--le-line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--le-ink);
+  box-sizing: border-box;
+}
+.le-field textarea { min-height: 84px; resize: vertical; }
+.le-field { margin-bottom: 12px; }
+.le-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.le-row .le-field { flex: 1 1 160px; }
+.le-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.le-primary {
+  min-height: 48px;
+  padding: 10px 20px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--le-green);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.le-primary:focus-visible, .le-btn:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible {
+  outline: 3px solid #9cc7b3;
+  outline-offset: 1px;
+}
+.le-primary:disabled { opacity: .55; cursor: wait; }
+.le-btn {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--le-line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--le-green-dark);
+  font-size: 15px;
+  cursor: pointer;
+}
+.le-btn.le-danger { color: #a23c2c; border-color: #e3c4bd; }
+.le-hint { display: block; margin-top: 4px; font-size: 13px; color: var(--le-ink-soft); }
+.le-note, .le-status { font-size: 14px; color: var(--le-ink-soft); min-height: 1.4em; }
+.le-status.le-error { color: #a23c2c; }
+.le-heading { display: flex; align-items: baseline; justify-content: space-between; }
+.le-heading h2, .le-form-card h2, .le-impact-card h2 { font-size: 18px; margin: 0 0 8px; color: var(--le-green-dark); }
+.le-event {
+  background: #fff;
+  border: 1px solid var(--le-line);
+  border-radius: 14px;
+  padding: 14px;
+  margin: 10px 0;
+}
+.le-event-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.le-event-type { font-weight: 700; color: var(--le-green-dark); }
+.le-badge {
+  font-size: 12px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--le-line);
+  color: var(--le-ink-soft);
+  white-space: nowrap;
+}
+.le-badge.le-confirmed { background: var(--le-green-soft); color: var(--le-green-dark); border-color: transparent; font-weight: 600; }
+.le-badge.le-unconfirmed { background: var(--le-warn-soft); color: var(--le-warn); border-color: transparent; }
+.le-event-desc { margin: 4px 0 8px; }
+.le-event-meta { font-size: 13px; color: var(--le-ink-soft); }
+.le-event-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.le-edit-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.le-edit-row textarea { flex: 1 1 240px; min-height: 64px; }
+.le-empty { color: var(--le-ink-soft); text-align: center; padding: 18px 8px; border: 1px dashed var(--le-line); border-radius: 12px; background: #fff; }
+.le-withdrawn { margin: 10px 0; }
+.le-withdrawn summary { cursor: pointer; color: var(--le-ink-soft); min-height: 44px; display: flex; align-items: center; }
+.le-withdrawn .le-event { opacity: .72; }
+.le-scene-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.le-scene-chips:empty { display: none; }
+.le-chip { background: var(--le-green-soft); color: var(--le-green-dark); border-radius: 999px; padding: 4px 12px; font-size: 14px; font-weight: 600; }
+.le-result {
+  background: #fff;
+  border: 1px solid var(--le-line);
+  border-radius: 14px;
+  padding: 14px;
+  margin: 10px 0;
+}
+.le-result-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.le-result-head h3 { font-size: 17px; margin: 0; }
+.le-tier { font-size: 12px; padding: 3px 10px; border-radius: 999px; white-space: nowrap; font-weight: 600; }
+.le-tier-strong { background: var(--le-green-soft); color: var(--le-green-dark); }
+.le-tier-possible { background: var(--le-warn-soft); color: var(--le-warn); }
+.le-tier-tentative { background: #eef1f0; color: var(--le-ink-soft); }
+.le-hit-events { font-size: 13px; color: var(--le-green-dark); margin: 6px 0; }
+.le-evidence { margin: 8px 0; padding: 10px 12px; background: var(--le-paper); border-radius: 10px; font-size: 14px; }
+.le-evidence dt { font-weight: 600; color: var(--le-ink-soft); font-size: 13px; }
+.le-evidence dd { margin: 2px 0 8px; }
+.le-pending { font-size: 14px; color: var(--le-warn); }
+.le-meta { font-size: 13px; color: var(--le-ink-soft); margin: 4px 0; }
+.le-conditions { list-style: none; margin: 8px 0; padding: 0; }
+.le-conditions li { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-bottom: 1px dashed var(--le-line); }
+.le-conditions li:last-child { border-bottom: 0; }
+.le-cond-state {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: 999px;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+.le-cond-met { background: var(--le-green-soft); color: var(--le-green-dark); }
+.le-cond-unmet { background: #f7e3df; color: #a23c2c; }
+.le-cond-unknown { background: var(--le-warn-soft); color: var(--le-warn); }
+.le-cond-body { font-size: 14px; }
+.le-next { font-size: 14px; font-weight: 600; color: var(--le-green-dark); background: var(--le-green-soft); border-radius: 10px; padding: 8px 12px; margin: 10px 0 0; }
+.le-source { font-size: 13px; color: var(--le-ink-soft); margin-top: 8px; overflow-wrap: anywhere; }
+.le-source a { color: var(--le-green-dark); min-height: 44px; display: inline-flex; align-items: center; }
+.le-disclaimer { font-size: 13px; color: var(--le-ink-soft); text-align: center; margin-top: 18px; }
+@media (min-width: 700px) {
+  .le-app { padding-top: 28px; }
+  .le-hero h1 { font-size: 28px; }
+}
