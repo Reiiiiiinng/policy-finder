@@ -19,6 +19,10 @@
   font-size: 16px;
   line-height: 1.6;
 }
+/* D-01：桌面档放宽版心（与 tcb.css 宽屏骨架对齐），避免 720px 窄柱在宽屏两侧大片空白 */
+@media (min-width: 1024px) {
+  .le-app { max-width: 1040px; padding-inline: 40px; box-sizing: border-box; }
+}
 .le-hero h1 { font-size: 24px; margin: 8px 0 4px; color: var(--le-green-dark); }
 .le-hero p { margin: 0 0 8px; color: var(--le-ink-soft); }
 .le-hero-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }

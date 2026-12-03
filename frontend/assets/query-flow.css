@@ -14,3 +14,11 @@ body{background:#fdfaf5;color:#163d2b;font-family:-apple-system,BlinkMacSystemFo
 .q-ai p,.q-ai-suggestion{overflow-wrap:anywhere}
 #qAIResults ul{margin:0;padding-inline-start:1.35em;line-height:1.7;overflow-wrap:anywhere}
 #qAIResults li+li{margin-top:6px}
+
+/* D-01：平板 / 桌面版心档（与 tcb.css 宽屏骨架一致，窄屏不动） */
+@media (min-width: 768px) {
+  .q-app { max-width: 720px; }
+}
+@media (min-width: 1024px) {
+  .q-app { max-width: 1040px; }
+}

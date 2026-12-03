@@ -156,6 +156,11 @@
   .followup { max-width: 740px; padding-inline: 28px; }
   #official-channels { scroll-margin-top: 64px; }
 }
+/* D-01：桌面档版心跟随 style.css 的宽屏骨架（1120px 版心下 740px 窄柱
+   造成两侧大面积空白）；单列长文取 1040px，避免一行文字过长。 */
+@media (min-width: 1024px) {
+  .followup { max-width: 1040px; padding-inline: 40px; }
+}
 
 /* V4.0 家庭服务效率指标（绿智共生）：真实记录统计，数字卡简洁呈现 */
 .fu-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
