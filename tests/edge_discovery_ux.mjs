@@ -33,7 +33,7 @@ function check(label, value) {
 
 try {
   const health = await (await fetch(seed.origin+'/api/health')).json();
-  check('隔离服务健康并加载 16 条原有项目', health.ok === true && health.policy_count === 16);
+  check('隔离服务健康并加载 17 条原有项目', health.ok === true && health.policy_count === 17);
   const debugPort = await until(() => {
     const file = join(profile, 'DevToolsActivePort');
     return existsSync(file) && Number(readFileSync(file, 'utf8').split('\n')[0]);
@@ -105,8 +105,8 @@ try {
     const values = new URL(await url()).searchParams;
     return api('/api/followup/v32/state?' + new URLSearchParams({id:values.get('id'),memberId:values.get('member')}));
   };
-  assert.equal(seed.origin, 'http://127.0.0.1:8139');
-  assert.equal(resolve(seed.database), resolve('data/private-migration/v32-ux-20261113-test/acceptance.db'));
+  assert.equal(seed.origin, 'http://127.0.0.1:'+(process.env.PF_V32_TEST_PORT||'8139'));
+  assert.equal(resolve(seed.database), resolve(process.env.PF_V32_TEST_DB||'data/private-migration/v32-ux-20261113-test/acceptance.db'));
   await send('Network.setCacheDisabled', {cacheDisabled:true});
   const dimensions = [[320,844],[375,812],[390,844],[1366,900]];
   const size = (width,height) => send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<600});
@@ -141,7 +141,7 @@ try {
     await click('#flow-back');
     await wait(matches('#chooseMember input:checked'));
     await click('.entry-back');
-    await wait('!document.querySelector("#discoveryLanding")?.hidden');
+    await wait('location.pathname.endsWith("/find.html") && document.readyState === "complete" && !document.querySelector("#discoveryLanding")?.hidden');
     await click('#startDiscovery');
     await wait(matches('#chooseMember input:checked'));
     check('T04 返回发现后保留选人', await js('document.querySelector("#chooseMember input:checked").value') === seed.member);
@@ -155,7 +155,7 @@ try {
     await navigate('/find.html');
     await wait(matches('.entry-links'));
     await click('.entry-links a:last-child');
-    await wait('location.pathname.endsWith("/discovery-c.html") && document.readyState === "complete"');
+    await wait('location.pathname.endsWith("/search.html") && document.readyState === "complete"'); // V3.4 政策目录入口指向 search.html
     check('T05 两个次级入口均可打开',true);
   }
   await navigate('/analysis.html?demo=medical');
@@ -233,7 +233,7 @@ try {
     }
     await screenshot('after-keyboard-simulation-390');
     await size(390,844);
-    await send('Network.setBlockedURLs',{urls:['*://127.0.0.1:8139/api/followup/v32/chat']});
+    await send('Network.setBlockedURLs',{urls:['*://'+new URL(seed.origin).host+'/api/followup/v32/chat']});
     await click('#chat button');
     await wait('document.querySelector("#chat-status")?.textContent.includes("已保留") && !document.querySelector("#chat button").disabled');
     check('T10 发送失败保留原问题，可重试', await js('document.querySelector("#chat textarea").value.includes("年龄是多少")') && (await inspect()).hit);
@@ -260,9 +260,9 @@ try {
     await captures('after-multiturn');
     const policy = '[data-policy="'+item.id+'"]';
     await click(policy + ' a[href^="policy.html"]');
-    await wait(matches('.detail-actions'));
-    check('T22 可从推荐进入同项政策详情及依据', await js(mainText(item.name)+' && '+mainText('查看政策依据')));
-    await click('.detail-actions .primary');
+    await wait(matches('.detail-next-panel')); // V3.4 详情页返回入口为 .detail-return
+    check('T22 可从推荐进入同项政策详情及依据', await js(mainText(item.name)+' && '+mainText('适用条件')));
+    await click('.detail-return');
     await wait('document.querySelector("#selected-next")?.disabled === false');
     await click('[data-action=open-chat]');
     await wait(matches('#conversation[open]'));

@@ -67,17 +67,19 @@
       <span><small>本次查询对象</small><strong>${escape(member?.name)}</strong>${member?.name === member?.relation ? '' : `<span class="member-relation">${escape(member?.relation)}</span>`}</span>
       <a href="find.html?choose=1">更换</a></div>`;
   }
-  let draftTimer, draftWrite=Promise.resolve(), draftRevision=0;
+  let draftTimer, draftWrite=Promise.resolve(), draftRevision=0, pendingDraft=null;
   function rememberDraft(form) {
     clearTimeout(draftTimer);
     const status=document.getElementById('draft-status');
     if(!status)return;
     status.textContent='正在保存草稿…';
     const id=form.dataset.id, fields=readInput(form);
+    pendingDraft=()=>({id,memberId,demo,revision:draftRevision,...fields});
     draftTimer=setTimeout(()=>{
       draftWrite=draftWrite.then(async()=>{
         try{
-          const saved=await request('v32/draft',{id,memberId,demo,revision:draftRevision,...fields});
+          const saved=await request('v32/draft',pendingDraft());
+          pendingDraft=null;
           draftRevision=saved.revision;
           status.textContent='草稿已保存，可下次继续。';
         }catch(error){
@@ -86,6 +88,16 @@
       });
     },180);
   }
+  // 防抖期间离开页面（例如切换成员后整页导航）时冲刷草稿，避免静默丢失。
+  addEventListener('pagehide', () => {
+    if (!pendingDraft) return;
+    clearTimeout(draftTimer);
+    try {
+      fetch('/api/followup/v32/draft', {method:'POST', keepalive:true,
+        headers:{'Content-Type':'application/json','X-PF-Local':'1'},
+        body:JSON.stringify(pendingDraft())});
+    } catch { /* 离开页面时无法保证送达，下一次进入会重新读取已有草稿 */ }
+  });
   const readBasic = form => ({age:form.elements.age.value === '' ? null : Number(form.elements.age.value),
     region:form.elements.region.value || null});
   const readInput = form => ({...readBasic(form), description:form.elements.description.value,

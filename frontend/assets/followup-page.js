@@ -113,7 +113,10 @@
 
   function renderPlans() {
     const plans = Object.values(current.plans);
-    return header('我的少跑腿计划','services.html') + (plans.length ? plans.map(plan => {
+    return header('我的少跑腿计划','services.html')
+      + '<section class="fu-panel" id="familyMetricsPanel"><h2>家庭服务效率</h2>'
+      + '<p class="fu-muted">正在读取家庭服务效率指标…</p></section>'
+      + (plans.length ? plans.map(plan => {
       const state=progress(plan);
       const tasks=businessMode?plan.tasks.filter(task=>state.ids.includes(task.policyId)):[];
       return panel('少跑腿计划',`<p>${esc(plan.region)}${plan.pausedAt?' · 已暂停':''} · 已完成 ${state.done}/${state.active} 项${plan.createdAt?' · '+esc(dateLabel(plan.createdAt)):''}</p>`
@@ -121,6 +124,29 @@
         +(tasks.length ? `<details class="fu-plan-shortcuts"><summary>办理事项</summary>${list(tasks.map(task=>
           link(esc(task.name)+' · '+esc(stageOf(task)),taskLink(plan,task))))}</details>` : ''));
     }).join('') : panel('暂无计划',link('从待核实清单创建',route('list'))));
+  }
+
+  /* V4.0 绿智共生：家庭服务效率指标（全部来自系统真实记录，口径随数据展示）。 */
+  async function loadFamilyMetrics() {
+    const host=document.getElementById('familyMetricsPanel');
+    if(!host)return;
+    try{
+      const data=await PFBusiness.request('v40/metrics'+(businessMode&&current?.memberId
+        ?'?memberId='+encodeURIComponent(current.memberId):''));
+      const metrics=data.metrics||{};
+      const definitions=new Map((data.definitions||[]).map(item=>[item.key,item]));
+      const cards=['materialsReused','reuseExtra','tasksPreparing','tasksCompleted','tasksPending','casesVerify']
+        .map(key=>{
+          const info=definitions.get(key)||{label:key,definition:''};
+          return `<div class="fu-metric"><strong>${esc(metrics[key] ?? 0)}</strong><span>${esc(info.label)}</span></div>`;
+        }).join('');
+      const reuseNote=definitions.get('reuseExtra')?.definition||'';
+      host.innerHTML='<h2>家庭服务效率</h2><div class="fu-metrics">'+cards+'</div>'
+        +'<p class="fu-muted">'+esc(data.source||'')+(reuseNote?' 口径：'+esc(reuseNote):'')+'</p>';
+    }catch(error){
+      host.innerHTML='<h2>家庭服务效率</h2><p class="fu-muted">指标读取失败：'
+        +esc(error.message||'请稍后重试')+'。办理记录本身不受影响。</p>';
+    }
   }
 
   function renderMembers() {
@@ -438,7 +464,37 @@
         ${task.materials.map(row=>`<a class="fu-entry" href="${esc(route('material',{plan:plan.id,pid:task.policyId,key:row.key}))}">
           <span>${esc(materialName(row))}</span>${badge(materialLabel(row),row.verified?row.state:'unknown')}</a>`).join('')}
         <div class="fu-row">${link('提交前核对',taskLink(plan,task,'review'),Boolean(policyId))}</div>`)).join('') :
-        '<p>当前没有可读取材料的办理事项。</p>');
+        '<p>当前没有可读取材料的办理事项。</p>')
+      + (policyId && tasks[0] ? '<section class="fu-panel" id="familyMaterialsPanel"><h2>家庭材料清单（跨事项复用）</h2>'
+        + '<p class="fu-muted">正在读取该成员的家庭材料清单…</p></section>' : '');
+  }
+
+  /* V4.0：把按成员登记的家庭材料引用到具体办理事项（复用 v40 materials API）。
+     复用只代表少整理一次，不代表不同部门必然接受相同材料。 */
+  async function loadFamilyMaterials(plan, task) {
+    const host=document.getElementById('familyMaterialsPanel');
+    if(!host)return;
+    try{
+      const listing=await PFBusiness.request('v40/materials?memberId='+encodeURIComponent(plan.memberId));
+      const materials=listing.materials||[];
+      const rows=materials.map(material=>{
+        const linked=material.taskIds.includes(task.id);
+        return `<div class="fu-entry fu-family-material">
+          <span>${esc(material.name)}${material.prepared?' · 已准备':''}${material.needsUpdate?' · <strong>需要更新</strong>':''}</span>
+          <span>${material.taskIds.length?`已被 ${material.taskIds.length} 个事项引用 · `:''}
+            <button type="button" class="fu-button" ${linked
+              ?`data-material-unlink data-id="${esc(material.id)}" data-task-id="${esc(task.id)}">取消引用</button>`
+              :`data-material-link data-id="${esc(material.id)}" data-task-id="${esc(task.id)}">引用到本事项</button>`}</span>
+        </div>`;
+      }).join('');
+      host.innerHTML='<h2>家庭材料清单（跨事项复用）</h2>'
+        +(materials.length ? rows : '<p class="fu-muted">该成员还没有登记家庭材料。可在「家庭生活事件」页添加。</p>'
+          +link('去添加材料',PFNavigation.withParams('life-events.html',{member:plan.memberId})))
+        +'<p class="fu-muted">复用只代表少整理一次，不代表不同部门必然接受相同材料。</p>';
+    }catch(error){
+      host.innerHTML='<h2>家庭材料清单（跨事项复用）</h2>'
+        +'<p class="fu-muted">材料清单读取失败：'+esc(error.message||'请稍后重试')+'</p>';
+    }
   }
 
   function renderMaterial(plan) {
@@ -703,13 +759,15 @@
       }
       if (view==='members'&&businessMode) root.innerHTML=renderMembers();
       else if (view==='list') root.innerHTML=renderList();
-      else if (view==='plans') root.innerHTML=renderPlans();
+      else if (view==='plans'){ root.innerHTML=renderPlans(); if(businessMode)loadFamilyMetrics(); }
       else if (view==='saved') root.innerHTML=header('先记下来的政策','services.html') +
         list(Object.values(current.items).filter(item=>item.intent==='later').map(item=>esc(item.name)+' '+link('政策详情',detail(item.id)) +
           (canSelect(item)?` <button class="fu-button" data-intent="verify" data-id="${esc(item.id)}">打算去核实</button>`:'')),'暂无已保存政策。');
       else if (view==='logs'&&(!planId||plan)) root.innerHTML=renderLogs(plan);
       else if (!plan) root.innerHTML=header('计划暂不可用',route('plans'))+'<p>当前查询下未找到这个计划。</p>';
-      else if (view==='prepare') root.innerHTML=renderPrepare(plan);
+      else if (view==='prepare'){ root.innerHTML=renderPrepare(plan);
+        if(businessMode && policyId && verifiedIds(plan).includes(policyId))
+          loadFamilyMaterials(plan, plan.tasks.find(task=>task.policyId===policyId)); }
       else if (view==='material') root.innerHTML=renderMaterial(plan);
       else if (view==='review') root.innerHTML=renderReview(plan);
       else if (view==='conditions') root.innerHTML=renderConditions(plan);
@@ -976,6 +1034,15 @@
         const saved=await PFBusiness.command('task',{planId,policyId,action,expectedRevision});
         await render(saved.data);
         notice.textContent='计划任务已更新。若仍有多项政策，可重新核对协同安排。';
+      }else if(button.matches('[data-material-link],[data-material-unlink]')){
+        const plan=currentPlan();
+        const linked=button.hasAttribute('data-material-link');
+        const path='v40/materials/'+encodeURIComponent(button.dataset.id)
+          +(linked?'/link-task':'/unlink-task');
+        await PFBusiness.write(path,{taskId:button.dataset.taskId});
+        const task=plan.tasks.find(row=>row.id===button.dataset.taskId);
+        if(task)await loadFamilyMaterials(plan,task);
+        notice.textContent=linked?'材料已引用到本事项。':'已取消引用。';
       }
     }catch(error){
       if(button.id==='createPlan' && ['plan_source_required','not_in_queue','member_archived'].includes(error.code))await render();

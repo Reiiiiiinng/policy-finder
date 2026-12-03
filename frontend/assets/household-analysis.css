@@ -16,6 +16,10 @@ a { color: var(--green); }
 .top a { font-weight: 750; text-decoration: none; }
 .top span, .muted, .meta { color: var(--muted); font-size: .89rem; }
 main { max-width: 720px; margin: auto; padding: 24px clamp(16px,4vw,34px); overflow-wrap: anywhere; }
+/* D-01：桌面档放宽版心（与 style.css 宽屏骨架对齐），单列长文取 1040px */
+@media (min-width: 1024px) {
+  .top, main { max-width: 1040px; }
+}
 h1, h2, h3 { line-height: 1.28; margin: 0 0 .55em; }
 h1 { font-size: clamp(1.65rem, 5.5vw, 2.45rem); letter-spacing: -.035em; }
 h2 { font-size: 1.2rem; }

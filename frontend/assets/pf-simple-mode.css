@@ -1,0 +1,22 @@
+/* 简明模式（V4.0）。只放大关键信息、缩短路径，不隐藏政策依据、风险提示与待核验事项。 */
+html.pf-simple {
+  --le-simple-scale: 1.12;
+}
+html.pf-simple body { font-size: calc(1rem * var(--le-simple-scale, 1.12)); }
+html.pf-simple .le-app { line-height: 1.75; }
+html.pf-simple .le-hero h1 { font-size: calc(24px * var(--le-simple-scale, 1.12)); }
+html.pf-simple .le-result-head h3 { font-size: calc(17px * var(--le-simple-scale, 1.12)); }
+html.pf-simple .le-heading h2,
+html.pf-simple .le-form-card h2,
+html.pf-simple .le-impact-card h2 { font-size: calc(18px * var(--le-simple-scale, 1.12)); }
+/* 次要内容收起：操作提示、已撤销折叠区、次要元数据时间戳提示 */
+html.pf-simple .le-hint,
+html.pf-simple .le-withdrawn,
+html.pf-simple .le-edit-row { display: none !important; }
+html.pf-simple .le-btn,
+html.pf-simple .le-primary { min-height: 52px; padding: 12px 22px; }
+html.pf-simple .le-badge { font-size: 14px; padding: 4px 12px; }
+html.pf-simple .le-event,
+html.pf-simple .le-result { border-width: 2px; }
+/* 简明模式下推荐卡默认收起证据明细，标题始终可见（依据与提示仍在页面中，未删除） */
+html.pf-simple .le-evidence { font-size: 15px; }

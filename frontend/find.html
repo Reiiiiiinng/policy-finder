@@ -67,6 +67,10 @@
       document.getElementById('discoveryLanding').hidden = true;
       const chooser = document.getElementById('chooseMember');
       chooser.hidden = false;
+      // 选人页切换后把焦点交给标题，保持键盘/读屏用户的位置感知
+      const chooserTitle = chooser.querySelector('h1');
+      chooserTitle.setAttribute('tabindex', '-1');
+      chooserTitle.focus({preventScroll:true});
       const form = chooser.querySelector('form');
       const status = form.querySelector('[role=status]');
       const next = form.querySelector('button');

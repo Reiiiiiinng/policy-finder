@@ -34,7 +34,7 @@ function check(label, value) {
 
 try {
   const health = await (await fetch(seed.origin+'/api/health')).json();
-  check('隔离服务健康并加载 16 条原有项目', health.ok === true && health.policy_count === 16);
+  check('隔离服务健康并加载 17 条原有项目', health.ok === true && health.policy_count === 17);
   const debugPort = await until(() => {
     const file = join(profile, 'DevToolsActivePort');
     return existsSync(file) && Number(readFileSync(file, 'utf8').split('\n')[0]);
@@ -112,9 +112,13 @@ try {
     await navigate('/index.html');
     await wait(matches('#go'));
     await click('#go');
+    // V3.4 起 #go 进入发现页选人向导（find.html?choose=1），选人后到分析表单。
+    await wait('location.pathname === "/find.html" && !!document.querySelector("#chooseMember input[value=\'' + seed.member + '\']")');
+    await click('#chooseMember input[value="' + seed.member + '"]');
+    await click('#chooseMember button');
     await wait(matches('#intake'));
-    check(width+'×'+height+' 首页进入可编辑的分析表单，四栏导航且无横向溢出',
-      await js('document.documentElement.scrollWidth <= document.documentElement.clientWidth && document.querySelectorAll("nav a").length===4'));
+    check(width+'×'+height+' 首页进入可编辑的分析表单，五栏导航且无横向溢出',
+      await js('document.documentElement.scrollWidth <= document.documentElement.clientWidth && document.querySelectorAll("nav a").length===5'));
     await screenshot('v32-input-'+width);
   }
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
@@ -133,7 +137,8 @@ try {
   const analysisUrl = await url();
   report.analysisUrl = analysisUrl;
   await send('Page.reload');
-  await wait(matches('#confirm') + ' || ' + matches('#fallback'));
+  // V3.4 起 AI 分析自动完成理解→研判（无冲突时不再停留确认页），直达推荐页。
+  await wait(matches('#confirm') + ' || ' + matches('#fallback') + ' || ' + matches('#recommendations'));
   const genuine = await js(matches('#confirm'));
   report.liveIntake = genuine;
   if (genuine) {
@@ -143,14 +148,14 @@ try {
     check('相同年龄不会触发冲突', !review.intake.conflicting_information.length);
     await screenshot('v32-review-390');
     await click('#confirm button');
-    await wait(matches('#plan') + ' || ' + matches('#fallback'));
+    await wait(matches('#plan') + ' || ' + matches('#fallback') + ' || ' + matches('#recommendations'));
   }
   if (await js(matches('#fallback'))) {
     const unavailable = await state();
     report.liveError = unavailable.error;
     await screenshot('v32-fallback-390');
     await click('#fallback button');
-    await wait(matches('#plan'));
+    await wait(matches('#plan') + ' || ' + matches('#recommendations'));
   }
   const found = await state();
   report.mode = found.result.mode;
@@ -164,22 +169,23 @@ try {
     await screenshot('v32-result-'+width);
   }
   if (found.result.mode === 'ai') {
-    check('真实 DeepSeek 综合研判成功', report.liveIntake && !!await js(matches('#chat')));
+    // V3.4 自动研判直达结果页，以对话入口可用作为 AI 研判成功的标志。
+    check('真实 AI 综合研判成功', !!await js(matches('#chat')));
     await setField('#chat textarea','妈妈现在还需要家人每天帮忙洗澡。为什么推荐第一条政策？','input');
-    await click('#chat button');
+    await js('document.querySelector("#chat button").click()'); // 结果页局部重渲染会使鼠标坐标失效，改用元素点击
     await wait(matches('#apply') + ' || ' + mainText('AI 暂时无法回复'));
     const chat = await state();
     report.liveChat = Boolean(chat.messages.length);
     check('T16 真实对话只生成提议，确认事实未变', chat.pending?.length &&
       JSON.stringify(chat.result.confirmed)===JSON.stringify(found.result.confirmed));
     await screenshot('v32-chat-390');
-    await click('#apply button');
+    await js('document.querySelector("#apply button").click()');
     await wait(mainText('第 2 版') + ' || ' + matches('#fallback'));
     const changed = await state();
     check('T16 确认后重做研判并保留旧版', changed.result.version === 2 &&
       changed.result.confirmed.facts.length > found.result.confirmed.facts.length);
     await setField('#chat textarea','第一项政策的联系电话是多少？','input');
-    await click('#chat button');
+    await js('document.querySelector("#chat button").click()'); // 结果页局部重渲染会使鼠标坐标失效，改用元素点击
     await wait(mainText('第一项政策的联系电话是多少？') + ' || ' + mainText('AI 暂时无法回复'));
     const last = (await state()).messages.at(-1);
     check('办理电话无官方依据时直接说明', last.question.includes('联系电话') &&
@@ -187,10 +193,15 @@ try {
   }
   const chosen = (await state()).result.policy_candidates.find(item => item.canPlan && item.policy.materials?.length);
   assert(chosen,'需要一条具备正式依据和材料的候选');
-  const option = '#plan input[value="'+chosen.id+'"]';
-  await js('document.querySelector('+JSON.stringify(option)+').closest("details.panel")?.setAttribute("open","")');
-  await click(option);
-  await click('#plan > button');
+  // V3.4 计划创建流程：结果页勾选“选择此政策”→“我已选好，下一步”→保存核对→“开始少跑腿计划”
+  // 收藏在成员维度持久化，重复运行时可能已选中，此时不能再点击（会取消）
+  await js('const b=document.querySelector('+JSON.stringify('[data-favorite="'+chosen.id+'"]')+'); if(b && b.getAttribute("aria-pressed")!=="true") b.click();');
+  await wait('!document.querySelector("#selected-next")?.disabled');
+  await js('document.querySelector("#selected-next").click()');
+  await wait(matches('#selected-review'));
+  await js('document.querySelector("#selected-review button").click()');
+  await wait(matches('#reviewed-plan'));
+  await js('document.querySelector("#reviewed-plan button").click()');
   await wait('location.pathname.endsWith("follow-up.html") && '+mainText('家庭少跑腿计划'));
   report.planUrl = await url();
   const planId = new URL(report.planUrl).searchParams.get('plan');
@@ -204,13 +215,15 @@ try {
     const values = new URL(report.planUrl).searchParams;
     await navigate('/follow-up.html?'+new URLSearchParams({view:'prepare',plan:values.get('plan'),member:seed.member,pid:chosen.id}));
   }
+  // V3.3+ 材料流程：清单页（.fu-entry）→ 材料详情页（.fu-material 表单）→ 保存后回清单
+  await wait(matches('.fu-entry'));
+  await js('document.querySelector(".fu-entry").click()');
   await wait(matches('.fu-material'));
-  await click('.fu-material-item summary');
   await setField('.fu-material textarea','V3.2 Edge 合成材料备注','input');
-  await click('.fu-material button');
-  await wait('document.querySelector(".fu-inline-feedback")?.innerText.includes("已保存")');
+  await js('document.querySelector(".fu-material button").click()');
+  await wait('!!document.querySelector(".fu-entry")'); // 保存成功后重定向回材料清单
   report.materialUrl = await url();
-  await send('Page.reload');
+  await js('document.querySelector(".fu-entry").click()'); // 重新进入材料详情，验证备注已持久化
   await wait('document.querySelector(".fu-material textarea")?.value === "V3.2 Edge 合成材料备注"');
   const after = (await planState()).tasks.find(task => task.policyId === chosen.id);
   check('材料保存不覆盖办理状态并保留来源版本和推荐理由',
@@ -220,8 +233,8 @@ try {
   await navigate('/analysis.html?member='+seed.member);
   const historyHref = new URL(analysisUrl).pathname+new URL(analysisUrl).search;
   await wait(matches('#history a[href*="'+new URL(analysisUrl).searchParams.get('id')+'"]'));
-  await click('#history a[href*="'+new URL(analysisUrl).searchParams.get('id')+'"]');
-  await wait(matches('#plan'));
+  await js('document.querySelector(' + JSON.stringify('#history a[href*="'+new URL(analysisUrl).searchParams.get('id')+'"]') + ').click()');
+  await wait('!!document.querySelector(\'a[href*="view=plan"]\')');
   check('T19 历史恢复相同查询和计划入口', (await state()).original_description.description === original &&
     await js("document.querySelector('a[href*=\"view=plan\"]') !== null"));
   check('Edge 无前端运行异常', report.exceptions.length===0);

@@ -34,7 +34,7 @@ function check(label, value) {
 
 try {
   const health = await (await fetch(seed.origin+'/api/health')).json();
-  check('隔离服务健康并加载 16 条原有项目', health.ok === true && health.policy_count === 16);
+  check('隔离服务健康并加载 17 条原有项目', health.ok === true && health.policy_count === 17);
   const debugPort = await until(() => {
     const file = join(profile, 'DevToolsActivePort');
     return existsSync(file) && Number(readFileSync(file, 'utf8').split('\n')[0]);
@@ -113,16 +113,18 @@ try {
   await wait(matches('#go'));
   check('Edge 首页和开始家庭协助按钮可用', await js('document.querySelector("#go").innerText.includes("开始家庭协助")'));
   await click('#go');
-  await wait(matches('#startDiscovery'));
-  await click('#startDiscovery');
+  // V3.4 起首页入口进入发现页选人向导（find.html?choose=1）。
+  await wait('location.pathname === "/find.html" && !!document.querySelector("#chooseMember input")');
+  check('选人页展示原有验收甲和验收乙', await js(
+    '[...document.querySelectorAll("#chooseMember label strong")].filter(o=>["验收甲","验收乙"].includes(o.textContent)).length===2'));
+  await click('#chooseMember input[value="' + seed.member + '"]');
+  await click('#chooseMember button');
   await wait(matches('#intake'));
-  check('分析输入页已加载，原有验收甲和验收乙可选择', await js(
-    '[...document.querySelector("#member").options].filter(o=>["验收甲","验收乙"].includes(o.text)).length===2'));
   const historyLink = '#history a[href*="' + id + '"]';
   await wait(matches(historyLink));
   await click('#history summary');
   await click(historyLink);
-  await wait(mainText('家庭权益分析结果'));
+  await wait(mainText('AI 政策推荐')); // V3.4 结果页文案更新
   check('已保存查询和 AI 分析结果回读', (await state()).result.version >= 2);
   await click('[data-action=versions]');
   await wait(matches('[data-version="1"]'));
@@ -133,6 +135,9 @@ try {
   await wait(mainText('家庭少跑腿计划'));
   check('原少跑腿计划可打开',true);
   await navigate(previous.materialUrl);
+  // V3.3+ materialUrl 指向材料清单页，需进入材料详情页回读备注
+  await wait(matches('.fu-entry'));
+  await js('document.querySelector(".fu-entry").click()');
   await wait('Array.from(document.querySelectorAll(".fu-material textarea")).some(e=>e.value==="V3.2 Edge 合成材料备注")');
   check('原材料备注可回读',true);
   check('无前端运行时异常',report.exceptions.length===0);

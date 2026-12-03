@@ -6272,3 +6272,28 @@ body.no-scroll { overflow: hidden; }
   background: var(--brand-soft);
 }
 .detail-block.svc-focus .q-num { background: var(--brand-mid); color: #fff; }
+
+/* ================================================================
+   D-01：平板 / 桌面版心档（V3.4 重构换用 tcb 主题后缺失的宽屏段）
+   -----------------------------------------------------------------
+   只用 min-width 查询，窄屏（<768px）的既有验收观感完全不动。
+   各页 CSS（home-hifi / policy-detail-polish / family-records-polish
+   等）自带 480px 窄柱规则且加载晚于本文件，故这里用 html 前缀
+   提高特异性；1040px 单列上限兼顾老人阅读行长与宽屏留白；
+   底部导航与进行中提示条跟随版心，避免与内容错位。
+   ================================================================ */
+@media (min-width: 768px) {
+  html .app { max-width: 720px; }
+  html .policy-detail .app { max-width: 720px; }
+  html .followup { max-width: 740px; }
+  html .followup:not(:has(.plan-overview)) { max-width: 720px; }
+  .tabbar, .refresh-bar { max-width: 720px; }
+}
+
+@media (min-width: 1024px) {
+  html .app { max-width: 1040px; }
+  html .policy-detail .app { max-width: 1040px; }
+  html .followup { max-width: 1040px; }
+  html .followup:not(:has(.plan-overview)) { max-width: 1040px; }
+  .tabbar, .refresh-bar { max-width: 1040px; }
+}
