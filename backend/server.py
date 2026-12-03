@@ -59,11 +59,24 @@ def _protected_runtime():
     return FOLLOWUP_SQLITE and not E2E_ENABLED
 
 
+def _wsgi_gateway_ready(environ):
+    """WSGI 托管下，仅生产网关模式且配置完备时放行；身份校验仍由 resolve() 强制执行。"""
+    if E2E_ENABLED:
+        return False
+    from followup_identity import gateway_configuration, gateway_mode
+    return bool(gateway_mode() and gateway_configuration())
+
+
 def _followup_available(handler):
     if not FOLLOWUP_SQLITE or not hasattr(handler, "server"):
         return False
     if handler.server.server_address[0] != "127.0.0.1":
-        return False
+        # WSGI 托管（server_address 来自 environ）：仅生产网关模式可用，
+        # 身份由网关 assertion 校验（resolve() 强制）；预览/E2E 模式不放开。
+        if E2E_ENABLED:
+            return False
+        from followup_identity import gateway_configuration, gateway_mode
+        return bool(gateway_mode() and gateway_configuration())
     if E2E_ENABLED:
         return True
     from followup_identity import gateway_configuration, gateway_mode
@@ -596,8 +609,14 @@ def _run_followup(handler, method, path):
         if method == "GET" and path == "/api/followup/capabilities":
             return _json(handler, {"enabled": False})
         return _json(handler, {"error": "FOLLOWUP_DISABLED", "detail": "当前预览未启用 SQLite 后续服务。"}, 503)
-    host = "127.0.0.1:%s" % handler.server.server_port
-    origin = "http://" + host
+    if handler.server.server_address[0] == "127.0.0.1":
+        host = "127.0.0.1:%s" % handler.server.server_port
+        origin = "http://" + host
+    else:
+        # WSGI 生产托管：Host/Origin 必须与站点真实域名一致（https 同源），
+        # 跨站与 Host 伪造仍被拒绝，保护强度与回环预览一致。
+        host = handler.server.host_header
+        origin = handler.server.origin
     if (handler.headers.get("Host") != host
             or handler.headers.get("Origin", origin) != origin
             or handler.headers.get("Sec-Fetch-Site") == "cross-site"
@@ -734,6 +753,23 @@ class _FakeSocket(object):
         return b"".join(self._chunks)
 
 
+class _WsgiServerInfo:
+    """WSGI 下提供与 loopback handler 等价的 server 元信息（server_address 来自 environ）。"""
+
+    def __init__(self, environ):
+        host = environ.get("SERVER_NAME", "127.0.0.1")
+        try:
+            port = int(environ.get("SERVER_PORT", "80") or 80)
+        except ValueError:
+            port = 80
+        self.server_address = (host, port)
+        self.server_port = port
+        scheme = environ.get("wsgi.url_scheme", "https")
+        default_port = (scheme == "https" and port == 443) or (scheme == "http" and port == 80)
+        self.host_header = host if default_port else "%s:%s" % (host, port)
+        self.origin = "%s://%s" % (scheme, self.host_header)
+
+
 class _WsgiHandler(Handler):
     """只借用 Handler 的路由逻辑，不走 BaseHTTPRequestHandler 的套接字那套。"""
 
@@ -742,6 +778,8 @@ class _WsgiHandler(Handler):
         qs = environ.get("QUERY_STRING", "")
         if qs:
             self.path += "?" + qs
+        self.server = _WsgiServerInfo(environ)
+        self.directory = FRONTEND_DIR
         self.headers = email.message.Message()
         for key, value in environ.items():
             if key.startswith("HTTP_"):
@@ -803,7 +841,7 @@ _STATUS_TEXT = {
 
 def application(environ, start_response):
     """WSGI 入口。PythonAnywhere 的 WSGI 配置文件里 import 这个模块即可。"""
-    if _protected_runtime():
+    if _protected_runtime() and not _wsgi_gateway_ready(environ):
         # Do not silently fall back to old static/legacy paths when this runtime is misconfigured.
         start_response("503 Service Unavailable", [("Content-Type", "text/plain; charset=utf-8"),
                                                     ("Cache-Control", "no-store")])
