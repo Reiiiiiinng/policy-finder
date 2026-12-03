@@ -31,7 +31,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: 政策数据离线校验（17 条结构 / ID / 官方域名 / 状态词表）
-        run: python tests/check_policy_data_ci.py
+        run: python -X utf8 tests/check_policy_data_ci.py
 
   node-e2e:
     runs-on: windows-latest
