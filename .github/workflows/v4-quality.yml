@@ -1,0 +1,51 @@
+name: V4 Quality Gate
+
+on:
+  push:
+    branches: [feature/v3.4-policy-actionability]
+  pull_request:
+    branches: [feature/v3.4-policy-actionability]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python 单元测试（tests 全量，含匹配 P0、隔离、生活事件、材料、指标、异常）
+        run: python -m unittest discover -s tests -v
+      - name: DeepSeek 客户端离线测试（无密钥环境验证 CONFIG_MISSING_KEY 降级）
+        run: python -m unittest discover -s backend -p "test_deepseek_client.py" -v
+
+  policy-data-quality:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 政策数据离线校验（17 条结构 / ID / 官方域名 / 状态词表）
+        run: python tests/check_policy_data_ci.py
+
+  node-e2e:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 导航返回逻辑测试（纯 Node，无浏览器）
+        run: node --test tests/navigation_return.test.mjs
+      - name: V4.0 生命周期 E2E（自含隔离服务与 SQLite，结束后自动清理进程）
+        run: node tests/edge_v40_lifecycle.mjs
+      - name: V4.0 全流程 E2E（家庭办理闭环，自含隔离服务，结束后自动清理进程）
+        run: node tests/edge_v40_full_workflow.mjs
