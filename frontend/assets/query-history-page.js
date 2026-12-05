@@ -47,10 +47,11 @@
         const head = document.createElement('div');
         head.className = 'history-card-head';
         const title = document.createElement('h3');
-        title.textContent = row.region;
+        title.textContent = row.analysisKind === 'life_event' ? '生活事件 · ' + row.region : row.region;
         const version = document.createElement('span');
         version.className = 'history-version';
-        version.textContent = row.version === 1 ? '原始查询' : '编辑版本 ' + row.version;
+        version.textContent = row.analysisKind === 'life_event' ? '事件分析 v' + row.version :
+          (row.version === 1 ? '原始查询' : '编辑版本 ' + row.version);
         head.append(title, version);
         const created = document.createElement('p');
         created.className = 'history-time';
@@ -66,10 +67,13 @@
         actions.className = 'history-card-actions';
         const open = document.createElement('a');
         open.className = 'history-open';
-        open.href = PFNavigation.withParams(PFNavigation.resultURL(row.mode === 'self', row.queryId),
-          {member, entry: PFNavigation.withParams('query-history.html',
+        const openTarget = row.analysisKind === 'life_event' ? 'life-events.html' :
+          PFNavigation.resultURL(row.mode === 'self', row.queryId);
+        open.href = PFNavigation.withParams(openTarget,
+          row.analysisKind === 'life_event' ? {query: row.queryId, member} : {member, entry: PFNavigation.withParams('query-history.html',
             {member, from: PFNavigation.returnTarget('') || undefined})});
-        open.textContent = row.hasSnapshot ? '查看本次结果' : '查看提交资料';
+        open.textContent = row.analysisKind === 'life_event' ? '恢复事件分析' :
+          (row.hasSnapshot ? '查看本次结果' : '查看提交资料');
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'q-clear history-delete';

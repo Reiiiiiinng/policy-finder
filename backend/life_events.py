@@ -3,6 +3,7 @@ import json
 import re
 from uuid import uuid4
 
+import event_freshness
 from followup_api import FollowupError, _json, _load, _member, _now, _require, _text, _uuid
 from followup_db import transaction
 from followup_identity import principal
@@ -242,6 +243,7 @@ def _update(event_id, body, *, trusted=False, evidence=None):
         action = "content_changed" if content_changed else "evidence_reviewed" if evidence_reviewed else "source_changed"
         _audit(connection, row, updated, action,
                {"changedFields": changed_fields, "sourceChanged": source_changed})
+        event_freshness.mark_event_references_stale(connection, row["id"])
     return {"event": _row_view(updated), "changed": True,
             "requiresReconfirmation": bool(content_changed or source_changed or evidence_reviewed),
             "message": "内容已变化，请重新确认" if content_changed else "来源复核已更新，请重新确认"}
@@ -268,6 +270,7 @@ def _set_confirmed(event_id, body):
             (1 if confirmed else 0, status, now, row["id"]))
         updated = connection.execute("SELECT * FROM life_events WHERE id=?", (row["id"],)).fetchone()
         _audit(connection, row, updated, "confirm" if confirmed else "unconfirm")
+        event_freshness.mark_event_references_stale(connection, row["id"])
     return {"event": _row_view(updated)}
 
 
@@ -294,6 +297,7 @@ def _withdraw(event_id, body):
             (withdrawn_at, status, evidence, now, row["id"]))
         updated = connection.execute("SELECT * FROM life_events WHERE id=?", (row["id"],)).fetchone()
         _audit(connection, row, updated, action, {"previousWithdrawnAt": row["withdrawn_at"]})
+        event_freshness.mark_event_references_stale(connection, row["id"])
     return {"event": _row_view(updated)}
 
 
@@ -306,7 +310,8 @@ def _event_scenes(event_rows, region):
     return analysis["scenes"], analysis["contributors"]
 
 
-def impact(body):
+def _analyze_impact(connection, body):
+    """在调用方事务内读取并分析；不写数据库、不调用 AI。"""
     _require(isinstance(body, dict), "请求格式无效。", "invalid_input")
     member_id = _uuid(body.get("memberId"), "未找到家庭成员。")
     _require((body.get("scope") or "confirmed") == "confirmed",
@@ -317,12 +322,11 @@ def impact(body):
     _require(age is None or (type(age) is int and 0 <= age <= 120), "年龄须为 0 至 120 的整数。", "invalid_age")
     supplied = body.get("facts")
     facts = {key: supplied[key] for key in FACT_KEYS if isinstance(supplied, dict) and key in supplied}
-    with transaction() as connection:
-        _member(connection, member_id)
-        rows = connection.execute(
-            "SELECT * FROM life_events WHERE user_id=? AND member_id=? AND withdrawn_at IS NULL "
-            "ORDER BY updated_at DESC", (principal.get()[0], member_id)).fetchall()
-        rows = [row for row in rows if _eligible(row)]
+    _member(connection, member_id)
+    rows = connection.execute(
+        "SELECT * FROM life_events WHERE user_id=? AND member_id=? AND withdrawn_at IS NULL "
+        "ORDER BY updated_at DESC", (principal.get()[0], member_id)).fetchall()
+    rows = [row for row in rows if _eligible(row)]
     catalogue = _catalogue(region)
     analysis = analyze_events(rows, region, catalogue)
     scenes = analysis["scenes"]
@@ -359,7 +363,7 @@ def impact(body):
         empty_reason = "no_matching_policies"
     else:
         empty_reason = None
-    return {
+    result = {
         "region": region, "memberId": member_id, "scenes": sorted(scenes),
         "eventsConsidered": [row["id"] for row in rows], "profile": profile,
         "sceneReview": analysis["sceneReview"], "negatedScenes": analysis["negatedScenes"],
@@ -368,6 +372,14 @@ def impact(body):
         "eventOnly": True, "generalNotices": [],
         "disclaimer": "以下为基于已确认有效生活事件的初步提示，不代表已符合政策资格，最终以主管部门核定为准。",
     }
+    return result, rows
+
+
+def impact(body):
+    """V4.0 旧入口：保持即时、只读分析，不生成查询身份。"""
+    with transaction() as connection:
+        result, _ = _analyze_impact(connection, body)
+    return result
 
 
 def _set_scene_decision(event_id, body):
@@ -398,6 +410,7 @@ def _set_scene_decision(event_id, body):
         _audit(connection, row, updated, "scene_decision",
                {"region": region, "scene": scene, "decision": decision,
                 "ruleId": RULE_ID, "ruleVersion": RULE_VERSION})
+        event_freshness.mark_event_references_stale(connection, row["id"])
     return {"event": _row_view(updated), "sceneDecision": decisions[f"{region}:{scene}"]}
 
 

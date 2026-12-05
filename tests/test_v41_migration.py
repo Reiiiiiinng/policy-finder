@@ -50,7 +50,7 @@ class V8Migration(unittest.TestCase):
             fdb.initialize_preview(path)
             state = fdb.check_integrity(path)
             self.assertTrue(state["ok"], state)
-            self.assertEqual(state["version"], 8)
+            self.assertEqual(state["version"], 9)
             with fdb.connect(path, readonly=True) as db:
                 rows = [dict(row) for row in db.execute(
                     "SELECT * FROM life_events ORDER BY source").fetchall()]
@@ -85,7 +85,7 @@ class V8Migration(unittest.TestCase):
             with fdb.connect(path, readonly=True) as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM life_event_audit").fetchone()[0], 3)
                 self.assertEqual(db.execute("SELECT MAX(revision) FROM life_events").fetchone()[0], 2)
-            backups = list(Path(directory).glob("history.before-v8-*.db"))
+            backups = list(Path(directory).glob("history.before-v9-*.db"))
             self.assertEqual(len(backups), 1)
             self.assertEqual(fdb.check_integrity(backups[0])["version"], 7)
 

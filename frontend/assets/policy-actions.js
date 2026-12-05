@@ -18,7 +18,7 @@ window.PFPolicyActions=(()=>{
    line.textContent='本次查询处理状态：'+PFFollowup.statuses[item.status]+(latest?'。最近咨询：'+latest.form.date+' · '+PFBusiness.consultationSourceLabel(latest.sourceType):'');
   }catch(error){status.textContent='暂不能读取后续记录：'+error.message;}
  }
- function render(){return `<section class="pa-panel"><h2>看完依据，接下来怎么做？</h2><p>选择只保存在当前设备浏览器中，不代表已经核实或提交申请。</p><div class="pa-buttons"><button data-policy-action="verify"><b>打算去核实</b><span>创建或更新核实事项，之后查看核实记录。</span></button><button data-policy-action="later"><b>先记下来</b><span>保存到当前成员的已保存政策，稍后再决定。</span></button><button data-policy-action="notmatch"><b>情况不符，不适用</b><span>记录我的判断，不等同于官方核实。</span></button></div><p id="policyActionStatus" role="status" aria-live="polite"></p><div class="pa-links"><a href="records.html?from=services.html">核实记录</a><a href="verify-list.html?from=services.html">待核实清单</a><a href="plan.html?from=verify-list.html">少跑腿计划</a><a href="consult.html">咨询与跟进指引</a></div></section>`;}
+ function render(){return `<section class="pa-panel"><h2>看完依据，接下来怎么做？</h2><p>选择只保存在当前设备浏览器中，不代表已经核实或提交申请。</p><div class="pa-buttons"><button data-policy-action="verify"><b>打算去核实</b><span>创建或更新核实事项，之后查看核实记录。</span></button><button data-policy-action="later"><b>先记下来</b><span>保存到当前成员的已保存政策，稍后再决定。</span></button><button data-policy-action="notmatch"><b>情况不符，不适用</b><span>记录我的判断，不等同于官方核实。</span></button></div><p id="policyActionStatus" role="status" aria-live="polite"></p><div class="pa-links"><a href="records.html?from=services.html">核实记录</a><a href="verify-list.html?from=services.html">待核实清单</a><a href="follow-up.html?view=list">少跑腿计划</a><a href="consult.html">咨询与跟进指引</a></div></section>`;}
  async function bind(p){const status=document.getElementById('policyActionStatus');const buttons=[...document.querySelectorAll('[data-policy-action]')];const paint=value=>buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.policyAction===value)));
  buttons.forEach(b=>b.disabled=true);
  try{
@@ -29,9 +29,9 @@ window.PFPolicyActions=(()=>{
    const read=()=>planId?PFBusiness.plan(planId,memberId,queryId):queryId?PFBusiness.query(queryId,memberId):null;
    let data=await read();
    const resolvedMember=data?.memberId ?? memberId;
-   for(const link of status.parentElement.querySelectorAll('.pa-links a[href^="records.html"],.pa-links a[href^="verify-list.html"],.pa-links a[href^="plan.html"]')){
-    link.href=PFNavigation.withParams(link.getAttribute('href'),{
-     member:resolvedMember,from:PFNavigation.withParams('services.html',{member:resolvedMember})});
+    for(const link of status.parentElement.querySelectorAll('.pa-links a[href^="records.html"],.pa-links a[href^="verify-list.html"],.pa-links a[href^="plan.html"],.pa-links a[href^="follow-up.html"]')){
+     link.href=PFNavigation.withParams(link.getAttribute('href'),{
+      member:resolvedMember,query:queryId||data?.queryId,from:PFNavigation.current()});
    }
    const setCurrent=()=>{paint(data?.items[p.policy_id]?.intent);return showFollowup(p.policy_id,status,data);};
    if(!data?.queryId){status.textContent='请先完成本人或家庭查询，再保存处理意向。';return;}

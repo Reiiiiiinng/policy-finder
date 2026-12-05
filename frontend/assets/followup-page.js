@@ -55,7 +55,8 @@
     return progress(plan).ids;
   }
   const progress = plan => businessMode ? plan.progress : PFFollowup.progress(current,plan);
-  const planLink = id => businessMode ? PFNavigation.withParams('plan.html',{plan_id:id,member:current?.memberId}) : route('plan',{plan:id});
+  const planLink = id => businessMode ? PFNavigation.withParams('follow-up.html',
+    {view:'plan',plan:id,plan_id:id,member:current?.memberId}) : route('plan',{plan:id});
   const taskLink = (plan, task, next='task') => route(next,{plan:plan.id,pid:task.policyId,member:plan.memberId,query:task.queryId});
   const consultLink = (plan, task, condition) => PFNavigation.withParams(taskLink(plan,task,'consult'),{
     task:task.id, region:plan.region, condition, originStep:view,
@@ -78,13 +79,17 @@
     return header(title,planReturn(plan),'‹ 计划总览') +
       `<nav class="fu-steps" aria-label="办理事项导航">${steps.map(([key,label]) =>
         `<a href="${esc(taskLink(plan,task,key))}" ${key===active?'aria-current="page"':''}>${label}</a>`).join('')}</nav>
-      <section class="fu-panel fu-subject"><h2>${esc(task.name)}</h2>${badge(stageOf(task),task.stage)}</section>`;
+      <section class="fu-panel fu-subject"><h2>${esc(task.name)}</h2>${badge(stageOf(task),task.stage)}</section>
+      ${task.needsReanalysis?'<p class="fu-panel" data-source-stale>来源已变化，旧办理记录仍保留；请回到生活事件重新分析后再提交。</p>':''}`;
   }
   const queue = () => businessMode ? Object.values(current.items).filter(item=>item.intent==='verify') : PFFollowup.eligible(current);
-  const canSelect = item => businessMode && !current.memberArchived && item.activeQueryIds.length > 0;
-  const recheckLink = () => link('重新查询并核对', PFNavigation.withParams(PFNavigation.taskURL(current.mode),{
-    member:current.memberId,
-  }));
+  const canSelect = item => businessMode && !current.memberArchived && !item.needsReanalysis && item.activeQueryIds.length > 0;
+  function recheckLink() {
+    const target=current.analysisKind==='life_event'?'life-events.html':PFNavigation.taskURL(current.mode);
+    return link('重新分析并核对', PFNavigation.withParams(target,{
+      member:current.memberId,...(current.analysisKind==='life_event'?{query:current.queryId}:{}),
+    }));
+  }
   function memberPicker() {
     if(!businessMode || planId || scopedList || !memberRows.length)return '';
     return `<label>查询对象<select id="fuMember"><option value="">请选择成员</option>${memberRows.map(row=>`<option value="${esc(row.id)}" ${row.id===(current?.memberId ?? memberId)?'selected':''}>${esc(row.name)} · ${esc(row.relation)}${row.archivedAt?'（已归档）':''}</option>`).join('')}</select></label>`;
@@ -97,6 +102,7 @@
       '本批次没有可加入计划的待核实政策。';
     const items = rows.map(item => panel(esc(item.name), `<p>${esc(item.region||current.region)} · ${esc(item.origin)} · 打算去核实</p>
       ${list(item.conditions.slice(0,3).map(esc),'政策条件请以官方答复为准。')}
+      ${item.needsReanalysis?'<p class="fu-muted" data-source-stale>事件或查询来源已变化，请重新分析后再加入计划。</p>':''}
       ${canSelect(item) ? `<label><input type="checkbox" data-select value="${esc(item.id)}" ${checked.has(item.id)?'checked':''}>纳入本次计划</label>` :
         businessMode && !current.memberArchived ? '<p>原查询已删除或缺少可用来源。请重新查询并核对这项政策。</p>'+recheckLink() : ''}
       <div class="fu-row">${link('政策详情',detail(item.id))}${canSelect(item) ? `
@@ -817,7 +823,9 @@
       notice.textContent='正在读取所选成员的记录。';
       const url=new URL(location.href);
       url.searchParams.set('member',memberId);
-      history.replaceState(history.state,'',url);
+      for(const key of ['query','batchReceipt','plan','pid','task'])url.searchParams.delete(key);
+      history.replaceState(null,'',url);
+      initializedSelection=false;
       await render();
       return;
     }

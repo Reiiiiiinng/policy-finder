@@ -26,7 +26,7 @@ class FollowupMigration(unittest.TestCase):
             followup_db.initialize(path)
             integrity = followup_db.check_integrity(path)
             self.assertTrue(integrity["ok"], integrity)
-            self.assertEqual(integrity["version"], 8)
+            self.assertEqual(integrity["version"], 9)
             with followup_db.connect(path, readonly=True) as db:
                 self.assertEqual(db.execute("SELECT * FROM users").fetchone()[0], "synthetic")
                 columns = {row["name"] for row in db.execute("PRAGMA table_info(plans)")}
@@ -41,4 +41,4 @@ class FollowupMigration(unittest.TestCase):
             path = followup_db.initialize(Path(directory) / "new.db")
             state = followup_db.check_integrity(path)
             self.assertTrue(state["ok"], state)
-            self.assertEqual(state["version"], 8)
+            self.assertEqual(state["version"], 9)

@@ -3,14 +3,15 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const state = { members: [], member: null, events: [], registry: [], sources: {}, busy: false, impactSeq: 0 };
+  const state = { members: [], member: null, events: [], registry: [], sources: {}, busy: false, impactSeq: 0, eventQuery: null };
 
   const show = (node, message, isError) => {
     node.textContent = message || '';
     node.classList.toggle('le-error', Boolean(isError));
   };
 
-  const clearImpact = () => {
+  const clearImpact = (forgetQuery = false) => {
+    if (forgetQuery) state.eventQuery = null;
     state.impactSeq += 1;
     $('impactResults').innerHTML = '';
     $('impactScenes').innerHTML = '';
@@ -44,6 +45,7 @@
     const preferred = new URLSearchParams(location.search).get('member');
     if (preferred && state.members.some(member => member.id === preferred)) select.value = preferred;
     state.member = select.value || null;
+    $('impactHistory').href = 'query-history.html' + (state.member ? '?member=' + encodeURIComponent(state.member) : '');
     return Boolean(state.member);
   }
 
@@ -207,6 +209,14 @@
   const CONDITION_STATE = { met: '已满足', unmet: '不满足', failed: '不满足', unknown: '待确认' };
   const CONDITION_CLASS = { met: 'le-cond-met', unmet: 'le-cond-unmet', failed: 'le-cond-unmet', unknown: 'le-cond-unknown' };
 
+  function eventPolicyLink(policyId) {
+    const queryId = state.eventQuery?.queryId;
+    const from = new URLSearchParams({member: state.member, ...(queryId ? {query: queryId} : {})});
+    return 'policy.html?' + new URLSearchParams({id: policyId,
+      ...(queryId ? {query: queryId} : {}), member: state.member,
+      from: 'life-events.html?' + from.toString()}).toString();
+  }
+
   function resultCard(result) {
     const hitEvents = (result.hit_event_labels || []).filter(Boolean);
     const evidence = result.evidence || {};
@@ -273,7 +283,7 @@
         ${result.source_status === 'verified' ? '（来源已核验）' : '（来源待核验）'}
         ${result.source_official_url ? ` <a href="${escapeHtml(result.source_official_url)}" target="_blank" rel="noopener noreferrer">查看官方原文</a>` : ''}
       </p>
-      <p class="le-source"><a href="policy.html?id=${encodeURIComponent(result.policy_id)}">查看政策详情与核验状态 →</a></p>
+      <p class="le-source"><a href="${escapeHtml(eventPolicyLink(result.policy_id))}">查看政策详情与核验状态 →</a></p>
     </article>`;
   }
 
@@ -290,18 +300,21 @@
       show($('impactStatus'), '年龄须为 0 至 120 的整数。', true);
       return;
     }
+    if (state.eventQuery?.memberId === memberId) {
+      body.previousQueryId = state.eventQuery.queryId;
+      body.expectedVersion = state.eventQuery.version;
+    }
     $('runImpact').disabled = true;
     $('impactResults').setAttribute('aria-busy', 'true');
     show($('impactStatus'), '正在按已确认事件核对政策…');
     try {
-      const response = await fetch('/api/followup/v40/events/impact', {
-        method: 'POST', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', 'X-PF-Local': '1' },
-        body: JSON.stringify(body),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || '分析未完成，请稍后重试。');
+      const data = await window.PFBusiness.write('event-queries', body);
       if (seq !== state.impactSeq || memberId !== state.member) return;
+      state.eventQuery = {queryId: data.queryId, rootId: data.rootId,
+        version: data.version, memberId: data.memberId};
+      const url = new URL(location.href);
+      url.searchParams.set('query', data.queryId);
+      history.replaceState(null, '', url);
       paintImpact(data);
     } catch (error) {
       if (seq !== state.impactSeq) return;
@@ -340,9 +353,11 @@
           <span class="le-badge">当前：${escapeHtml({pending:'待确认',confirmed:'已确认',rejected:'已排除'}[item.decision] || '待确认')}</span>
         </div></article>`).join('')}</section>` : '';
     const results = data.results || [];
+    const identity = data.queryId ? `<p class="le-meta" data-event-query="${escapeHtml(data.queryId)}"
+      data-root-id="${escapeHtml(data.rootId)}" data-version="${Number(data.version)}">已保存事件分析 · 版本 ${Number(data.version)} · 政策目录 ${escapeHtml(data.catalogueVersion || '')}</p>` : '';
     $('impactResults').innerHTML =
       (member ? `<p class="le-meta">以下推荐对象：${escapeHtml(member.name)}（仅使用该成员的已确认有效事件）</p>` : '')
-      + results.map(resultCard).join('');
+      + identity + results.map(resultCard).join('');
     $('impactEmpty').hidden = results.length > 0;
     const messages = {
       no_confirmed_events: '还没有已确认的有效事件：请先确认至少一条生活事件。',
@@ -355,6 +370,26 @@
     $('impactEmpty').textContent = messages[data.emptyReason] || '没有匹配到已收录政策。';
     if (data.emptyReason) show($('impactStatus'), messages[data.emptyReason], data.emptyReason === 'no_confirmed_events' || data.emptyReason === 'scene_conflict');
     else show($('impactStatus'), `分析完成：共 ${results.length} 条事件驱动提示，资格仍需主管部门核定。`);
+  }
+
+  async function restoreEventQuery() {
+    const queryId = new URLSearchParams(location.search).get('query');
+    if (!queryId || !state.member) return;
+    let saved = await window.PFBusiness.history(queryId, null, state.member);
+    const head = saved.versions?.[0];
+    if (head && head.queryId !== saved.queryId) {
+      saved = await window.PFBusiness.history(head.queryId, null, state.member);
+    }
+    if (saved.analysisKind !== 'life_event' || saved.memberId !== state.member || !saved.result) {
+      throw new Error('这条历史不是当前成员可恢复的事件分析。');
+    }
+    state.eventQuery = {queryId: saved.queryId, rootId: saved.rootId,
+      version: saved.version, memberId: saved.memberId};
+    $('impactAge').value = saved.profile?.age ?? '';
+    $('impactRegion').value = saved.region;
+    paintImpact({...saved.result, queryId: saved.queryId, rootId: saved.rootId,
+      version: saved.version, catalogueVersion: saved.catalogue?.version});
+    show($('impactStatus'), `已恢复事件分析版本 ${saved.version}；事件变化后可再次分析生成新版本。`);
   }
 
   async function handleSceneClick(click) {
@@ -569,10 +604,12 @@
       $(id).addEventListener('click', handleListClick));
     $('memberSelect').addEventListener('change', async () => {
       state.member = $('memberSelect').value;
+      $('impactHistory').href = 'query-history.html?member=' + encodeURIComponent(state.member);
       const url = new URL(location.href);
       url.searchParams.set('member', state.member);
+      url.searchParams.delete('query');
       history.replaceState(null, '', url);
-      clearImpact();
+      clearImpact(true);
       await loadEvents();
       await loadMaterials();
     });
@@ -583,6 +620,7 @@
     if (await loadMembers()) {
       await loadEvents();
       await loadMaterials();
+      await restoreEventQuery().catch(error => show($('impactStatus'), '历史恢复失败：' + error.message, true));
     } else $('memberNote').textContent = '还没有家庭成员，请先在「我的」页面添加成员。';
   }
 

@@ -346,6 +346,138 @@ MIGRATIONS = (
     CREATE TRIGGER life_event_audit_no_delete BEFORE DELETE ON life_event_audit
     BEGIN SELECT RAISE(ABORT, 'Life event audit is append-only'); END;
     """,
+    """
+    DROP TRIGGER query_snapshot_immutable;
+    DROP TRIGGER life_event_audit_no_delete;
+    ALTER TABLE queries ADD COLUMN analysis_kind TEXT NOT NULL DEFAULT 'standard'
+        CHECK (analysis_kind IN ('standard', 'life_event'));
+    ALTER TABLE query_snapshots ADD COLUMN analysis_kind TEXT NOT NULL DEFAULT 'standard'
+        CHECK (analysis_kind IN ('standard', 'life_event'));
+    ALTER TABLE query_snapshots ADD COLUMN catalogue_version TEXT;
+    ALTER TABLE query_snapshots ADD COLUMN catalogue_sha256 TEXT
+        CHECK (catalogue_sha256 IS NULL OR
+            (length(catalogue_sha256)=64 AND lower(catalogue_sha256)=catalogue_sha256));
+    ALTER TABLE query_snapshots ADD COLUMN catalogue_recoverable INTEGER NOT NULL DEFAULT 0
+        CHECK (catalogue_recoverable IN (0,1));
+    ALTER TABLE query_snapshots ADD COLUMN catalogue_note TEXT;
+    ALTER TABLE case_sources ADD COLUMN needs_reanalysis INTEGER NOT NULL DEFAULT 0
+        CHECK (needs_reanalysis IN (0,1));
+    ALTER TABLE case_sources ADD COLUMN stale_reason_json TEXT
+        CHECK (stale_reason_json IS NULL OR json_valid(stale_reason_json));
+    ALTER TABLE query_plan_sources ADD COLUMN needs_reanalysis INTEGER NOT NULL DEFAULT 0
+        CHECK (needs_reanalysis IN (0,1));
+    ALTER TABLE query_plan_sources ADD COLUMN stale_reason_json TEXT
+        CHECK (stale_reason_json IS NULL OR json_valid(stale_reason_json));
+    DROP TRIGGER query_plan_source_register;
+    CREATE TRIGGER query_plan_source_register AFTER INSERT ON plans
+    WHEN NEW.query_id IS NOT NULL
+    BEGIN INSERT INTO query_plan_sources(plan_id,query_id) VALUES (NEW.id,NEW.query_id); END;
+
+    CREATE TABLE policy_catalogue_snapshots (
+        region TEXT NOT NULL CHECK (region IN ('广州市','佛山市')),
+        catalogue_version TEXT NOT NULL,
+        catalogue_sha256 TEXT NOT NULL CHECK (
+            length(catalogue_sha256)=64 AND lower(catalogue_sha256)=catalogue_sha256),
+        canonicalization TEXT NOT NULL CHECK (canonicalization='policy-catalogue-canonical-json-v1'),
+        content_json TEXT CHECK (content_json IS NULL OR json_valid(content_json)),
+        recoverable INTEGER NOT NULL CHECK (recoverable IN (0,1)),
+        unavailable_reason TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (region,catalogue_sha256),
+        CHECK ((recoverable=1 AND content_json IS NOT NULL AND unavailable_reason IS NULL)
+            OR (recoverable=0 AND content_json IS NULL AND unavailable_reason IS NOT NULL))
+    );
+    CREATE INDEX policy_catalogue_versions
+        ON policy_catalogue_snapshots(region,catalogue_version,created_at);
+    CREATE TRIGGER policy_catalogue_no_update BEFORE UPDATE ON policy_catalogue_snapshots
+    BEGIN SELECT RAISE(ABORT, 'Policy catalogue snapshots are immutable'); END;
+    CREATE TRIGGER policy_catalogue_no_delete BEFORE DELETE ON policy_catalogue_snapshots
+    BEGIN SELECT RAISE(ABORT, 'Policy catalogue snapshots are immutable'); END;
+
+    CREATE TABLE query_event_refs (
+        query_id TEXT NOT NULL REFERENCES query_snapshots(query_id),
+        event_id TEXT NOT NULL REFERENCES life_events(id),
+        event_revision INTEGER NOT NULL CHECK (event_revision >= 1),
+        audit_id TEXT NOT NULL REFERENCES life_event_audit(id),
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (query_id,event_id)
+    );
+    CREATE INDEX query_event_refs_event ON query_event_refs(event_id,event_revision,query_id);
+    CREATE TRIGGER query_event_ref_scope BEFORE INSERT ON query_event_refs
+    WHEN NOT EXISTS (
+        SELECT 1 FROM queries q JOIN life_events e ON e.user_id=q.user_id AND e.member_id=q.member_id
+        JOIN life_event_audit a ON a.event_id=e.id AND a.user_id=e.user_id
+        WHERE q.id=NEW.query_id AND e.id=NEW.event_id AND e.revision=NEW.event_revision
+          AND a.id=NEW.audit_id AND a.to_revision=NEW.event_revision
+          AND q.analysis_kind='life_event'
+    ) BEGIN SELECT RAISE(ABORT, 'Query event reference scope or audit mismatch'); END;
+
+    CREATE TABLE privacy_maintenance_permits (
+        permit_id TEXT PRIMARY KEY,
+        root_id TEXT,
+        event_id TEXT,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TRIGGER life_event_audit_no_delete BEFORE DELETE ON life_event_audit
+    WHEN NOT EXISTS (SELECT 1 FROM privacy_maintenance_permits p WHERE p.event_id=OLD.event_id)
+    BEGIN SELECT RAISE(ABORT, 'Life event audit is append-only'); END;
+    CREATE TRIGGER query_snapshot_source_scope BEFORE INSERT ON query_snapshots
+    WHEN NOT EXISTS (SELECT 1 FROM queries q WHERE q.id=NEW.query_id
+                       AND q.analysis_kind=NEW.analysis_kind)
+      OR (NEW.catalogue_sha256 IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM queries q JOIN policy_catalogue_snapshots c
+            ON c.region=q.region AND c.catalogue_version=NEW.catalogue_version
+           AND c.catalogue_sha256=NEW.catalogue_sha256 AND c.recoverable=1
+          WHERE q.id=NEW.query_id))
+    BEGIN SELECT RAISE(ABORT, 'Query snapshot source or catalogue mismatch'); END;
+    CREATE TRIGGER query_event_ref_no_update BEFORE UPDATE ON query_event_refs
+    BEGIN SELECT RAISE(ABORT, 'Query event references are immutable'); END;
+    CREATE TRIGGER query_event_ref_no_delete BEFORE DELETE ON query_event_refs
+    WHEN NOT EXISTS (
+        SELECT 1 FROM privacy_maintenance_permits p JOIN query_history h ON h.root_id=p.root_id
+        WHERE h.query_id=OLD.query_id
+    ) BEGIN SELECT RAISE(ABORT, 'Query event references are immutable'); END;
+    CREATE TRIGGER query_snapshot_no_delete BEFORE DELETE ON query_snapshots
+    WHEN NOT EXISTS (
+        SELECT 1 FROM privacy_maintenance_permits p JOIN query_history h ON h.root_id=p.root_id
+        WHERE h.query_id=OLD.query_id
+    ) BEGIN SELECT RAISE(ABORT, 'Query result snapshots are immutable'); END;
+    CREATE TRIGGER query_assessment_no_delete BEFORE DELETE ON query_assessments
+    WHEN NOT EXISTS (
+        SELECT 1 FROM privacy_maintenance_permits p JOIN query_history h ON h.root_id=p.root_id
+        WHERE h.query_id=OLD.query_id
+    ) BEGIN SELECT RAISE(ABORT, 'Query assessment snapshots are immutable'); END;
+
+    CREATE TRIGGER task_materials_scope_insert BEFORE INSERT ON task_materials
+    WHEN NOT EXISTS (
+        SELECT 1 FROM plan_tasks t JOIN plans p ON p.id=t.plan_id
+        JOIN cases c ON c.id=t.case_id AND c.user_id=p.user_id AND c.member_id=p.member_id
+        JOIN member_materials m ON m.id=NEW.material_id
+        WHERE t.id=NEW.task_id AND m.member_id=p.member_id AND m.user_id=p.user_id
+    ) BEGIN SELECT RAISE(ABORT, 'Task material member or user scope mismatch'); END;
+    CREATE TRIGGER task_materials_scope_update BEFORE UPDATE OF task_id,material_id ON task_materials
+    WHEN NOT EXISTS (
+        SELECT 1 FROM plan_tasks t JOIN plans p ON p.id=t.plan_id
+        JOIN cases c ON c.id=t.case_id AND c.user_id=p.user_id AND c.member_id=p.member_id
+        JOIN member_materials m ON m.id=NEW.material_id
+        WHERE t.id=NEW.task_id AND m.member_id=p.member_id AND m.user_id=p.user_id
+    ) BEGIN SELECT RAISE(ABORT, 'Task material member or user scope mismatch'); END;
+
+    CREATE TABLE privacy_maintenance_audit (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        root_id TEXT,
+        action TEXT NOT NULL CHECK (action IN ('purge_private_snapshots','purge_private_event')),
+        approved_by TEXT NOT NULL,
+        reason TEXT NOT NULL CHECK (length(reason)<=500),
+        details_json TEXT NOT NULL CHECK (json_valid(details_json)),
+        created_at INTEGER NOT NULL
+    );
+    CREATE TRIGGER privacy_maintenance_audit_no_update BEFORE UPDATE ON privacy_maintenance_audit
+    BEGIN SELECT RAISE(ABORT, 'Privacy maintenance audit is append-only'); END;
+    CREATE TRIGGER privacy_maintenance_audit_no_delete BEFORE DELETE ON privacy_maintenance_audit
+    BEGIN SELECT RAISE(ABORT, 'Privacy maintenance audit is append-only'); END;
+    """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -449,6 +581,15 @@ def _migrate_v7_history(db):
         )
 
 
+def _migrate_v8_history(db):
+    """旧快照没有保存目录内容，只明确标记不可恢复，绝不反填当前版本。"""
+    db.execute("""UPDATE query_snapshots SET catalogue_note=?
+                  WHERE catalogue_note IS NULL""",
+               ("v9 迁移前未保存政策目录版本及内容，无法恢复；不得使用当前目录替代。",))
+    db.execute("""CREATE TRIGGER query_snapshot_immutable BEFORE UPDATE ON query_snapshots
+                  BEGIN SELECT RAISE(ABORT, 'Query result snapshots are immutable'); END""")
+
+
 def _scope_constraints(db):
     def matching_query():
         return """SELECT 1 FROM cases AS c JOIN queries AS q
@@ -504,6 +645,8 @@ def initialize(path=None):
             _execute_migration(db, MIGRATIONS[index])
             if index == 7:
                 _migrate_v7_history(db)
+            if index == 8:
+                _migrate_v8_history(db)
             if index == 0:
                 _scope_constraints(db)
                 created = time.time_ns() // 1_000_000
@@ -515,6 +658,46 @@ def initialize(path=None):
                 )
             db.execute(f"PRAGMA user_version = {index + 1}")
     return resolved
+
+
+def _check_v9_schema(db):
+    required_tables = {
+        "query_event_refs", "policy_catalogue_snapshots", "privacy_maintenance_permits",
+        "privacy_maintenance_audit",
+    }
+    tables = {row["name"] for row in db.execute(
+        "SELECT name FROM sqlite_schema WHERE type='table'")}
+    snapshot_columns = {row["name"] for row in db.execute("PRAGMA table_info(query_snapshots)")}
+    query_columns = {row["name"] for row in db.execute("PRAGMA table_info(queries)")}
+    required_snapshots = {
+        "analysis_kind", "catalogue_version", "catalogue_sha256",
+        "catalogue_recoverable", "catalogue_note",
+    }
+    required_triggers = {
+        "query_event_ref_scope", "query_event_ref_no_update", "query_event_ref_no_delete",
+        "query_snapshot_immutable", "query_snapshot_no_delete", "query_assessment_immutable",
+        "query_assessment_no_delete", "task_materials_scope_insert", "task_materials_scope_update",
+        "query_snapshot_source_scope",
+        "policy_catalogue_no_update", "policy_catalogue_no_delete",
+        "life_event_audit_scope", "life_event_audit_no_update", "life_event_audit_no_delete",
+    }
+    triggers = {row["name"] for row in db.execute(
+        "SELECT name FROM sqlite_schema WHERE type='trigger'")}
+    bad_refs = db.execute("""SELECT COUNT(*) FROM query_event_refs r
+        LEFT JOIN queries q ON q.id=r.query_id
+        LEFT JOIN life_events e ON e.id=r.event_id AND e.user_id=q.user_id AND e.member_id=q.member_id
+        LEFT JOIN life_event_audit a ON a.id=r.audit_id AND a.event_id=r.event_id
+            AND a.user_id=q.user_id AND a.to_revision=r.event_revision
+        WHERE q.id IS NULL OR e.id IS NULL OR a.id IS NULL OR q.analysis_kind<>'life_event'""").fetchone()[0]
+    bad_materials = db.execute("""SELECT COUNT(*) FROM task_materials r
+        LEFT JOIN plan_tasks t ON t.id=r.task_id
+        LEFT JOIN plans p ON p.id=t.plan_id
+        LEFT JOIN member_materials m ON m.id=r.material_id
+        WHERE t.id IS NULL OR p.id IS NULL OR m.id IS NULL
+           OR m.member_id<>p.member_id OR m.user_id<>p.user_id""").fetchone()[0]
+    return (required_tables <= tables and required_snapshots <= snapshot_columns
+            and "analysis_kind" in query_columns and required_triggers <= triggers
+            and bad_refs == 0 and bad_materials == 0)
 
 
 def check_integrity(path=None):
@@ -535,6 +718,8 @@ def check_integrity(path=None):
             schema_valid = (required_columns <= columns and bool(tables) and
                             {"life_event_audit_scope", "life_event_audit_no_update",
                              "life_event_audit_no_delete"} <= triggers)
+        if version == 9:
+            schema_valid = _check_v9_schema(db)
     return {"ok": application_id == APPLICATION_ID and 1 <= version <= SCHEMA_VERSION
             and integrity == ["ok"] and not foreign_keys and schema_valid, "version": version,
             "journal_mode": journal_mode, "integrity": integrity, "foreign_keys": foreign_keys,
@@ -563,6 +748,100 @@ def backup(path, destination):
 def restore(source, destination):
     """Restore to a verified new path, preserving the current data and backup."""
     return backup(source, destination)
+
+
+def purge_private_snapshots(user_id, root_id, *, approved_by, reason, confirmation):
+    """仅供经批准的离线隐私维护使用；此函数不会注册到任何业务 HTTP 路由。
+
+    授权、许可、审计和删除处于同一 IMMEDIATE 事务。任一步失败全部回滚，
+    普通业务 API 无法取得临时许可，也不能借此修改快照或事件审计。
+    """
+    if confirmation != "确认永久清除该查询全部私有结果快照":
+        raise ValueError("Privacy maintenance requires explicit confirmation.")
+    if not isinstance(approved_by, str) or not approved_by.strip():
+        raise ValueError("Privacy maintenance requires a named approver.")
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+        raise ValueError("Privacy maintenance requires a reason of at most 500 characters.")
+    from uuid import UUID
+    try:
+        if str(UUID(user_id)) != user_id or str(UUID(root_id)) != root_id:
+            raise ValueError()
+    except (ValueError, AttributeError):
+        raise ValueError("Privacy maintenance identifiers are invalid.") from None
+    now = time.time_ns() // 1_000_000
+    with transaction(write=True) as db:
+        root = db.execute("""SELECT q.id FROM queries q JOIN query_history h ON h.query_id=q.id
+                             WHERE q.id=? AND q.user_id=? AND h.version=1""", (root_id, user_id)).fetchone()
+        if root is None:
+            raise ValueError("The approved query history was not found.")
+        query_ids = [row[0] for row in db.execute(
+            "SELECT query_id FROM query_history WHERE root_id=?", (root_id,))]
+        placeholders = ",".join("?" for _ in query_ids)
+        counts = {table: db.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE query_id IN ({placeholders})", query_ids).fetchone()[0]
+                  for table in ("query_event_refs", "query_assessments", "query_snapshots")}
+        permit_id = str(uuid4())
+        db.execute("INSERT INTO privacy_maintenance_permits(permit_id,root_id,event_id,created_at) VALUES(?,?,NULL,?)", (permit_id, root_id, now))
+        db.execute("""INSERT INTO privacy_maintenance_audit(
+                          id,user_id,root_id,action,approved_by,reason,details_json,created_at)
+                      VALUES(?,?,?,'purge_private_snapshots',?,?,?,?)""",
+                   (str(uuid4()), user_id, root_id, approved_by.strip(), reason.strip(),
+                    json.dumps(counts, sort_keys=True), now))
+        try:
+            for table in ("query_assessments", "query_event_refs", "query_snapshots"):
+                db.execute(f"DELETE FROM {table} WHERE query_id IN ({placeholders})", query_ids)
+        finally:
+            db.execute("DELETE FROM privacy_maintenance_permits WHERE permit_id=?", (permit_id,))
+        return {"rootId": root_id, "purged": counts, "auditRecorded": True}
+
+
+def purge_private_event(user_id, event_id, *, approved_by, reason, confirmation):
+    """清除事件及其关联私有快照；仅离线审批调用，不产生公共业务入口。"""
+    if confirmation != "确认永久清除该生活事件及关联私有快照":
+        raise ValueError("Event privacy maintenance requires explicit confirmation.")
+    if not isinstance(approved_by, str) or not approved_by.strip():
+        raise ValueError("Event privacy maintenance requires a named approver.")
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+        raise ValueError("Event privacy maintenance requires a valid reason.")
+    from uuid import UUID
+    try:
+        if str(UUID(user_id)) != user_id or str(UUID(event_id)) != event_id:
+            raise ValueError()
+    except (ValueError, AttributeError):
+        raise ValueError("Event privacy maintenance identifiers are invalid.") from None
+    now = time.time_ns() // 1_000_000
+    with transaction(write=True) as db:
+        event = db.execute("SELECT id FROM life_events WHERE id=? AND user_id=?",
+                           (event_id, user_id)).fetchone()
+        if event is None:
+            raise ValueError("The approved life event was not found.")
+        roots = [row[0] for row in db.execute("""SELECT DISTINCT h.root_id FROM query_event_refs r
+            JOIN query_history h ON h.query_id=r.query_id WHERE r.event_id=?""", (event_id,))]
+        permits = [(str(uuid4()), root, None, now) for root in roots]
+        permits.append((str(uuid4()), None, event_id, now))
+        db.executemany("""INSERT INTO privacy_maintenance_permits(permit_id,root_id,event_id,created_at)
+                          VALUES(?,?,?,?)""", permits)
+        query_ids = [row[0] for row in db.execute(
+            "SELECT query_id FROM query_history WHERE root_id IN (%s)" %
+            ",".join("?" for _ in roots), roots)] if roots else []
+        counts = {"queries": len(query_ids), "eventAudits": db.execute(
+            "SELECT COUNT(*) FROM life_event_audit WHERE event_id=?", (event_id,)).fetchone()[0]}
+        db.execute("""INSERT INTO privacy_maintenance_audit(
+                          id,user_id,root_id,action,approved_by,reason,details_json,created_at)
+                      VALUES(?,?,NULL,'purge_private_event',?,?,?,?)""",
+                   (str(uuid4()), user_id, approved_by.strip(), reason.strip(),
+                    json.dumps({"eventId": event_id, **counts}, sort_keys=True), now))
+        try:
+            if query_ids:
+                placeholders = ",".join("?" for _ in query_ids)
+                for table in ("query_assessments", "query_event_refs", "query_snapshots"):
+                    db.execute(f"DELETE FROM {table} WHERE query_id IN ({placeholders})", query_ids)
+            db.execute("DELETE FROM life_event_audit WHERE event_id=?", (event_id,))
+            db.execute("DELETE FROM life_events WHERE id=? AND user_id=?", (event_id, user_id))
+        finally:
+            db.execute("DELETE FROM privacy_maintenance_permits WHERE permit_id IN (%s)" %
+                       ",".join("?" for _ in permits), [row[0] for row in permits])
+        return {"eventId": event_id, "purged": counts, "auditRecorded": True}
 
 
 def initialize_preview(path=None):

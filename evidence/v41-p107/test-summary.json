@@ -1,0 +1,20 @@
+{
+  "scope": "V4.1 P1-07 A",
+  "baseline": "0c9830f80c85e47fee248718657e166249ec464a",
+  "status": "PASS",
+  "pythonTests": {"passed": 123, "failed": 0},
+  "deepSeekClientTests": {"passed": 7, "failed": 0, "realTimeAiCalled": false},
+  "policyDataChecks": {"passed": 96, "failed": 0},
+  "oracle": {"cases": 21, "policyCoverage": 17, "failures": 0, "sha256": "a8051032d01ed7cdcbc0c0685ff8622adff2578772b2cad745957a2898a39c6c"},
+  "edge": {
+    "p107": {"passed": 14, "failed": 0},
+    "v40FullWorkflow": {"passed": 26, "failed": 0},
+    "v40Lifecycle": {"passed": 23, "failed": 0},
+    "v41Phase1": {"passed": 31, "failed": 0}
+  },
+  "migration": {"fromVersions": [6, 7, 8], "to": 9, "backup": true, "faultRollback": true, "restoreToNewFile": true},
+  "screenshots": {"browser": "Microsoft Edge", "width": 390, "height": 844, "physicalDevice": false},
+  "linuxRuntime": {"executed": false, "reason": "WSL 存在但未安装 python3", "fixedVectorAndIndependentProcessesPassed": true},
+  "policyFilesModified": false,
+  "oracleFixtureModified": false
+}

@@ -1,0 +1,35 @@
+{
+  "checks": [
+    "本人事件分析生成真实持久化身份",
+    "详情链接携带政策、查询、成员和来源",
+    "本人办理计划入口直接进入现有计划页",
+    "本人历史快照可在事件页恢复",
+    "切换成员清除旧查询和旧结果",
+    "子女协助保存为 family 且操作人正确",
+    "本人和父亲的查询身份完全隔离",
+    "详情链接携带政策、查询、成员和来源",
+    "子女协助可创建父亲的办理计划",
+    "事件变化后旧任务保留且标记过期",
+    "过期来源在服务端被阻断",
+    "重新分析生成同根 v2 且旧计划不删除",
+    "新版历史恢复显示 v2",
+    "真实 Edge 页面无未捕获异常"
+  ],
+  "exceptions": [],
+  "screenshots": [
+    "01-self-event-analysis-mobile",
+    "02-self-plan-mobile",
+    "03-child-assisted-analysis-mobile",
+    "04-child-reanalysis-v2-mobile"
+  ],
+  "viewport": {
+    "width": 390,
+    "height": 844,
+    "browser": "Microsoft Edge"
+  },
+  "selfQuery": "626944b9-dbe2-4a80-906f-15cfa5e44bb9",
+  "childQuery": "f1a5025c-0f18-4889-b913-88e88745129e",
+  "secondQuery": "5911c597-b478-486e-ab8d-0b782e4ac959",
+  "selfPlan": "9bbf00b5-e232-433a-8b37-f3276ee0d7f7",
+  "childPlan": "693e1734-2f1a-43fb-b995-eadcc7f6a666"
+}

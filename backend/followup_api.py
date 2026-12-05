@@ -11,10 +11,12 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import action_plan
+import event_freshness
 from deepseek_client import DeepSeekError
 from followup_db import DEFAULT_DB_PATH, transaction
 from followup_identity import LOCAL, principal
 import policy_assessment
+import policy_catalogue
 from policy_engine import is_public_benefit
 import semantic_discovery as semantic
 
@@ -292,6 +294,7 @@ def _intent(connection, scope, query, body, now, from_batch=False):
     _revision(body, item)
     conditions, blocked = _conditions(policy, scope, query)
     if intent == "verify" or from_batch:
+        _require_event_source_current(connection, query)
         _require_verified(policy, blocked)
     origin = _candidate_origin(query["id"], policy_id, body.get("proof")) if from_batch or body.get("proof") else None
     _remember_policy(connection, policy, version, scope["region"])
@@ -358,6 +361,8 @@ def _items(connection, member_id, region, query_id, plan_id=None):
             "id": row["policy_id"], "caseId": row["id"], "name": row["policy_name"], "intent": row["intent"],
             "status": row["status"], "revision": row["revision"], "memberId": member_id, "region": row["region"],
             "origin": source["origin"] if source else "", "conditions": _load(source["conditions_json"], []) if source else [],
+            "needsReanalysis": any(bool(entry["needs_reanalysis"]) for entry in sources),
+            "staleReasons": _load(source["stale_reason_json"], []) if source else [],
             "queryIds": [entry["query_id"] for entry in sources],
             "activeQueryIds": [entry["query_id"] for entry in sources if entry["archived_at"] is None],
             "changes": changes, "intentHistory": intent_history,
@@ -398,9 +403,12 @@ def _plan_view(connection, row):
         policy_id = task["policy_id"]
         ids.append(policy_id)
         requirements = _task_requirements(task)
-        source_query = connection.execute("SELECT structured_json FROM queries WHERE id=? AND user_id=? AND member_id=?",
+        source_query = connection.execute("SELECT * FROM queries WHERE id=? AND user_id=? AND member_id=?",
                                           (requirements.get("queryId") or row["query_id"], row["user_id"], row["member_id"])).fetchone()
-        recommendation = (_load(source_query[0], {}).get("v32_candidates", {}).get(policy_id) if source_query else None)
+        recommendation = (_load(source_query["structured_json"], {}).get("v32_candidates", {}).get(policy_id) if source_query else None)
+        effective_query = _effective_task_query(connection, row, task, source_query)
+        source_freshness = (event_freshness.check_event_source(connection, effective_query)
+                            if effective_query is not None else {"fresh": False, "status": "missing", "reasons": ["source_missing"]})
         workflow = requirements.get("workflow", {})
         stage = _task_stage(task["status"], workflow)
         last_result = connection.execute(
@@ -425,6 +433,9 @@ def _plan_view(connection, row):
                       "submissionReview": workflow.get("review"),
                       "workflowActions": _task_workflow_actions(stage),
                       "requirements": requirements["conditions"], "queryId": requirements.get("queryId"),
+                      "effectiveQueryId": effective_query["id"] if effective_query else None,
+                      "sourceFreshness": source_freshness,
+                      "needsReanalysis": not source_freshness["fresh"],
                       "removedAt": task["removed_at"],
                       "revision": task["revision"], "createdAt": task["created_at"], "updatedAt": task["updated_at"],
                       "nextStatuses": list(TASK_TRANSITIONS[task["status"]]),
@@ -503,8 +514,12 @@ def _projection(connection, member_id, region=None, query=None, plan=None):
 
 
 def _query_view(connection, query):
+    history = _history(connection, query)
     return {**_projection(connection, query["member_id"], query["region"], query=query),
             "memberId": query["member_id"], "actorMemberId": query["actor_member_id"],
+            "rootId": history["root_id"], "version": history["version"],
+            "analysisKind": query["analysis_kind"],
+            "sourceFreshness": event_freshness.check_event_source(connection, query),
             "createdAt": query["created_at"]}
 
 
@@ -528,6 +543,7 @@ def _history_view(connection, query, attempt=None):
         "SELECT attempt, created_at AS createdAt FROM query_assessments WHERE query_id=? ORDER BY attempt DESC",
         (query["id"],))]
     selected = attempts[0]["attempt"] if attempt is None and attempts else attempt
+    freshness = event_freshness.check_event_source(connection, query)
     assessment = None
     if selected is not None:
         saved = _get(connection, "SELECT result_json FROM query_assessments WHERE query_id=? AND attempt=?",
@@ -538,6 +554,11 @@ def _history_view(connection, query, attempt=None):
         "memberId": query["member_id"], "actorMemberId": query["actor_member_id"],
         "memberLabel": _member(connection, query["member_id"], allow_archived=True)["name"],
         "mode": query["mode"], "region": query["region"], "createdAt": query["created_at"],
+        "analysisKind": query["analysis_kind"], "sourceFreshness": freshness,
+        "eventRefs": freshness.get("eventRefs", []),
+        "catalogue": {"version": stored["catalogue_version"], "sha256": stored["catalogue_sha256"],
+                      "recoverable": bool(stored["catalogue_recoverable"]),
+                      "note": stored["catalogue_note"], "algorithm": policy_catalogue.ALGORITHM} if stored else None,
         "profile": _load(query["structured_json"]), "form": _load(stored["form_json"]) if stored else None,
         "result": _load(stored["result_json"]) if stored else None, "assessment": assessment,
         "assessmentAttempts": attempts, "assessmentAttempt": selected,
@@ -552,7 +573,7 @@ def _query_list(connection, body):
     member = _member(connection, _uuid(body.get("memberId", principal.get()[1])), allow_archived=True)
     rows = connection.execute(
         """SELECT q.id AS queryId, h.root_id AS rootId, h.version, q.mode, q.region,
-                  q.created_at AS createdAt, EXISTS (
+                  q.analysis_kind AS analysisKind, q.created_at AS createdAt, EXISTS (
                       SELECT 1 FROM query_snapshots s WHERE s.query_id=q.id
                   ) AS hasSnapshot
            FROM queries q JOIN query_history h ON h.query_id=q.id
@@ -560,7 +581,13 @@ def _query_list(connection, body):
                AND NOT EXISTS (SELECT 1 FROM query_archives a WHERE a.root_id=h.root_id)
                AND NOT EXISTS (SELECT 1 FROM query_history n WHERE n.root_id=h.root_id AND n.version>h.version)
            ORDER BY q.created_at DESC,q.id""", (principal.get()[0], member["id"]))
-    return {"memberId": member["id"], "queries": [dict(row) for row in rows]}
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["sourceFreshness"] = event_freshness.check_event_source(
+            connection, _query(connection, item["queryId"]))
+        items.append(item)
+    return {"memberId": member["id"], "queries": items}
 
 
 def _archive_query(connection, body, now):
@@ -668,7 +695,24 @@ def _update_member(connection, body, now, archive=False):
     return {"member": _member_view(_member(connection, member_id, allow_archived=True))}
 
 
-def _make_query(connection, body, now, match=None, *, allow_unknown_age=False):
+def _store_snapshot(connection, query, result, form, now):
+    try:
+        catalogue = policy_catalogue.register_current(connection, query["region"], now)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise FollowupError(503, "catalogue_unavailable", "政策依据暂不可读取。") from error
+    connection.execute(
+        """INSERT INTO query_snapshots(
+               query_id,result_json,form_json,created_at,analysis_kind,catalogue_version,
+               catalogue_sha256,catalogue_recoverable,catalogue_note)
+           VALUES(?,?,?,?,?,?,?,?,?)""",
+        (query["id"], _json(result), _json(form), now, query["analysis_kind"],
+         catalogue["catalogue_version"], catalogue["catalogue_sha256"], 1, None),
+    )
+    return catalogue
+
+
+def _make_query(connection, body, now, match=None, *, allow_unknown_age=False, analysis_kind="standard"):
+    _require(analysis_kind in {"standard", "life_event"}, "查询分析类型无效。")
     query_id, member_id = _uuid(body.get("queryId")), _uuid(body.get("memberId"))
     _member(connection, member_id)
     actor_id = _uuid(body.get("actorMemberId", principal.get()[1]))
@@ -696,8 +740,8 @@ def _make_query(connection, body, now, match=None, *, allow_unknown_age=False):
         _require((parent["member_id"], parent["actor_member_id"], parent["mode"]) == (member_id, actor_id, mode),
                  "不能把一个成员的查询编辑为另一个成员的查询。", "query_scope_conflict", 409)
     if row is not None:
-        _require(tuple(row[key] for key in ("user_id", "member_id", "actor_member_id", "region", "mode", "structured_json"))
-                 == (principal.get()[0], member_id, actor_id, region, mode, payload),
+        _require(tuple(row[key] for key in ("user_id", "member_id", "actor_member_id", "region", "mode", "structured_json", "analysis_kind"))
+                 == (principal.get()[0], member_id, actor_id, region, mode, payload, analysis_kind),
                  "该查询编号已用于其他资料。", "query_conflict", 409)
         history = _history(connection, row)
         root, version = (ancestry["root_id"], ancestry["version"] + 1) if ancestry else (query_id, 1)
@@ -715,8 +759,8 @@ def _make_query(connection, body, now, match=None, *, allow_unknown_age=False):
             _require(type(body.get("expectedVersion")) is int and body["expectedVersion"] == ancestry["version"] == head,
                      "查询已有更新版本，请刷新后重试。", "revision_conflict", 409)
         connection.execute(
-            """INSERT INTO queries(id,user_id,member_id,actor_member_id,region,mode,structured_json,created_at)
-               VALUES(?,?,?,?,?,?,?,?)""", (query_id, principal.get()[0], member_id, actor_id, region, mode, payload, now))
+            """INSERT INTO queries(id,user_id,member_id,actor_member_id,region,mode,structured_json,created_at,analysis_kind)
+               VALUES(?,?,?,?,?,?,?,?,?)""", (query_id, principal.get()[0], member_id, actor_id, region, mode, payload, now, analysis_kind))
         if ancestry:
             connection.execute("UPDATE query_history SET root_id=?,version=? WHERE query_id=?",
                                (ancestry["root_id"], ancestry["version"] + 1, query_id))
@@ -754,11 +798,72 @@ def _make_query(connection, body, now, match=None, *, allow_unknown_age=False):
             age_conflict = next((item for item in result["profile"].get("conflicts", []) if item["kind"] == "年龄"), None)
             _require(age_conflict is None,
                      "表单年龄与生活描述不一致，请核对受益人的年龄并修改相应资料。", "age_conflict", 422)
-            connection.execute("INSERT INTO query_snapshots VALUES (?,?,?,?)",
-                               (query_id, _json(result), _json(form), now))
+            _store_snapshot(connection, _query(connection, query_id), result, form, now)
         if ancestry:
             _recheck_after_query_edit(connection, ancestry["root_id"], parent, _query(connection, query_id), now)
     return _query_view(connection, _query(connection, query_id))
+
+
+def _event_references(connection, rows, now):
+    references = []
+    for event in rows:
+        audit = connection.execute(
+            """SELECT id FROM life_event_audit WHERE user_id=? AND event_id=? AND to_revision=?
+               ORDER BY created_at DESC,rowid DESC LIMIT 1""",
+            (event["user_id"], event["id"], event["revision"]),
+        ).fetchone()
+        _require(audit is not None, "生活事件缺少对应版本的审计记录。", "event_audit_missing", 409)
+        references.append({"eventId": event["id"], "eventRevision": event["revision"],
+                           "auditId": audit["id"], "createdAt": now})
+    return references
+
+
+def _make_event_query(connection, body, now):
+    """事件读取、纯规则分析、快照和审计引用共用一个写事务。"""
+    from life_events import _analyze_impact
+
+    previous_id = body.get("previousQueryId")
+    if previous_id is not None:
+        previous = _query(connection, previous_id)
+        _require(previous["analysis_kind"] == "life_event",
+                 "只能在同一事件分析记录下创建新版本。", "query_scope_conflict", 409)
+    analysis, events = _analyze_impact(connection, body)
+    member_id = analysis["memberId"]
+    inferred_mode = "self" if member_id == principal.get()[1] else "family"
+    query_body = {
+        "queryId": body.get("queryId") or str(uuid4()),
+        "memberId": member_id,
+        "actorMemberId": body.get("actorMemberId", principal.get()[1]),
+        "mode": body.get("mode", inferred_mode),
+        "region": analysis["region"],
+        "profile": analysis["profile"],
+    }
+    if previous_id is not None:
+        query_body.update(previousQueryId=previous_id, expectedVersion=body.get("expectedVersion"))
+    _make_query(connection, query_body, now, allow_unknown_age=True, analysis_kind="life_event")
+    query = _query(connection, query_body["queryId"])
+    history = _history(connection, query)
+    references = _event_references(connection, events, now)
+    result = {**analysis, "queryId": query["id"], "rootId": history["root_id"],
+              "version": history["version"], "analysisKind": "life_event",
+              "eventRefs": references}
+    form = {"analysisKind": "life_event", "eventRefs": references,
+            "request": {key: body.get(key) for key in ("memberId", "region", "age", "facts")
+                        if key in body}}
+    catalogue = _store_snapshot(connection, query, result, form, now)
+    for reference in references:
+        connection.execute(
+            """INSERT INTO query_event_refs(query_id,event_id,event_revision,audit_id,created_at)
+               VALUES(?,?,?,?,?)""",
+            (query["id"], reference["eventId"], reference["eventRevision"],
+             reference["auditId"], now),
+        )
+    _link_event_query_sources(connection, query, now)
+    result.update(catalogueVersion=catalogue["catalogue_version"],
+                  catalogueSha256=catalogue["catalogue_sha256"],
+                  catalogueAlgorithm=catalogue["canonicalization"])
+    # 将包含目录元数据的最终响应写回前，快照已保存不可变结果；目录元数据存于独立列。
+    return result
 
 
 def _rule_admission(connection, query, member_id=None):
@@ -844,6 +949,16 @@ def _latest_query(connection, query):
            WHERE h.root_id=(SELECT root_id FROM query_history WHERE query_id=?)
            ORDER BY h.version DESC LIMIT 1""", (query["id"],)
     ).fetchone() or query
+
+
+def _require_event_source_current(connection, query):
+    if query is None:
+        return None
+    freshness = event_freshness.check_event_source(connection, query)
+    _require(freshness["fresh"],
+             "事件、政策目录或查询版本已有变化，请重新分析并确认最新来源。",
+             "source_stale", 409)
+    return freshness
 
 
 def _condition_input(policy, row_id, fact):
@@ -967,6 +1082,47 @@ def _conditions_for_task(connection, plan, task, policy, now):
     return _condition_checks(policy, original, _latest_query(connection, original), requirements, now)
 
 
+def _effective_task_query(connection, plan, task, original=None):
+    """旧任务保留原始基线，同时以计划中已重新分析的最新同根来源提交。"""
+    requirements = _task_requirements(task)
+    source_id = requirements.get("queryId") or plan["query_id"]
+    if original is None:
+        original = _query(connection, source_id) if source_id else None
+    if original is None or original["analysis_kind"] != "life_event":
+        return original
+    return connection.execute("""SELECT q.* FROM queries q JOIN query_history h ON h.query_id=q.id
+        JOIN query_plan_sources s ON s.query_id=q.id AND s.plan_id=?
+        WHERE h.root_id=(SELECT root_id FROM query_history WHERE query_id=?)
+        ORDER BY h.version DESC LIMIT 1""", (plan["id"], original["id"])).fetchone() or original
+
+
+def _link_event_query_sources(connection, query, now):
+    """新版本复用 cases/plans；旧来源的 stale 标记保持不变。"""
+    old_sources = connection.execute("""SELECT s.* FROM case_sources s
+        JOIN query_history oldh ON oldh.query_id=s.query_id
+        JOIN queries oldq ON oldq.id=s.query_id JOIN cases c ON c.id=s.case_id
+        WHERE oldh.root_id=(SELECT root_id FROM query_history WHERE query_id=?)
+          AND s.query_id<>? AND c.region=? ORDER BY s.created_at,s.query_id""",
+        (query["id"], query["id"], query["region"])).fetchall()
+    for source in old_sources:
+        case = connection.execute("SELECT * FROM cases WHERE id=?", (source["case_id"],)).fetchone()
+        if case is None:
+            continue
+        policy, version = _policy(query["region"], case["policy_id"])
+        conditions, _ = _conditions(policy, query, query)
+        connection.execute("""INSERT INTO case_sources(
+               case_id,query_id,origin,conditions_json,policy_version,created_at,policy_source_json,
+               needs_reanalysis,stale_reason_json) VALUES(?,?,?,?,?,?,?,0,NULL)
+               ON CONFLICT(case_id,query_id) DO NOTHING""",
+            (case["id"], query["id"], source["origin"], _json(conditions), version, now,
+             _json(policy.get("source") or {})))
+    connection.execute("""INSERT OR IGNORE INTO query_plan_sources(plan_id,query_id)
+        SELECT DISTINCT old.plan_id,? FROM query_plan_sources old
+        JOIN query_history h ON h.query_id=old.query_id JOIN plans p ON p.id=old.plan_id
+        WHERE h.root_id=(SELECT root_id FROM query_history WHERE query_id=?) AND p.region=?""",
+        (query["id"], query["id"], query["region"]))
+
+
 def _recheck_after_query_edit(connection, root_id, previous, current, now):
     tasks = connection.execute(
         """SELECT t.*, p.region,p.query_id,c.policy_id FROM plan_tasks t
@@ -977,7 +1133,7 @@ def _recheck_after_query_edit(connection, root_id, previous, current, now):
     )
     for task in tasks:
         if task["region"] == current["region"]:
-            connection.execute("INSERT OR IGNORE INTO query_plan_sources VALUES (?,?)", (task["plan_id"], current["id"]))
+            connection.execute("INSERT OR IGNORE INTO query_plan_sources(plan_id,query_id) VALUES (?,?)", (task["plan_id"], current["id"]))
         try:
             policy, _ = _policy(task["region"], task["policy_id"])
         except FollowupError:
@@ -1086,11 +1242,17 @@ def _plan_source(connection, scope, query, policy_id):
     ).fetchall()
     _require(sources, "所选政策缺少可用的查询来源，请重新查询并核对。", "plan_source_required", 409)
     policy, _ = _policy(scope["region"], policy_id)
+    stale = False
     for source in sources:
+        if not event_freshness.check_event_source(connection, source)["fresh"]:
+            stale = True
+            continue
         requirements, blocked = _conditions(policy, scope, source)
         if not blocked:
             _require_verified(policy, False)
             return case, requirements, source["id"]
+    if stale:
+        raise FollowupError(409, "source_stale", "事件或查询来源已有变化，请重新分析后再创建或更新计划。")
     _require_verified(policy, True)
 
 
@@ -1128,7 +1290,7 @@ def _create_plan(connection, body, now, *, match_query_root=False):
         if root_id and any(task["root_id"] != root_id for task in tasks if task["removed_at"] is None):
             continue
         if {task["case_id"] for task in tasks if task["removed_at"] is None} == {case["id"] for case, _, _ in cases}:
-            connection.executemany("INSERT OR IGNORE INTO query_plan_sources VALUES (?,?)",
+            connection.executemany("INSERT OR IGNORE INTO query_plan_sources(plan_id,query_id) VALUES (?,?)",
                                    [(row["id"], source_id) for source_id in source_ids])
             return row["id"]
     plan_id = str(uuid4())
@@ -1137,7 +1299,7 @@ def _create_plan(connection, body, now, *, match_query_root=False):
         "INSERT INTO plans(id,user_id,member_id,region,query_id,from_route,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
         (plan_id, principal.get()[0], scope["member_id"], scope["region"], source_ids[0], source, now, now),
     )
-    connection.executemany("INSERT INTO query_plan_sources VALUES (?,?)",
+    connection.executemany("INSERT INTO query_plan_sources(plan_id,query_id) VALUES (?,?)",
                            [(plan_id, source_id) for source_id in source_ids[1:]])
     for case, requirements, source_id in cases:
         _insert_task(connection, plan_id, case, requirements, source_id, now)
@@ -1406,6 +1568,8 @@ def _apply_task_workflow(connection, plan, task, query, policy_id, body, now):
     action = _choice(body.get("action"), {"start_preparation", "review_submission", "confirm_submission",
                                           "record_result", "pause", "resume", "correct_result"}, "请选择办理操作。")
     _require(action in _task_workflow_actions(old), "当前办理阶段无法执行这项操作。", "status_transition", 409)
+    if action in {"review_submission", "confirm_submission"}:
+        _require_event_source_current(connection, _effective_task_query(connection, plan, task, query))
     stage, details = old, None
     if action == "start_preparation":
         stage = "preparing"
@@ -1470,6 +1634,7 @@ def _update_status(connection, case, query, plan, task, body, now):
         _require(status in TASK_TRANSITIONS[old], "请按任务当前状态选择下一步。", "status_transition", 409)
         details = None
         if status == "applicable":
+            _require_event_source_current(connection, query)
             _require(body.get("submitted") is True, "只有实际提交后才能确认。", "submission_confirmation_required", 409)
             _require(body.get("requirementsConfirmed") is True, "请先核对当前条件、材料和受理信息。")
             details = {**_submission_record(body, now),
@@ -1612,6 +1777,7 @@ def _command(connection, body, now):
     task_query = _task_requirements(task).get("queryId") if task is not None else None
     if task_query is not None:
         query = _query(connection, task_query)
+        query = _effective_task_query(connection, plan, task, query)
     if kind == "task":
         _require(plan is not None, "请选择少跑腿计划。")
         action = _choice(body.get("action"), {"add", "remove", "restore"}, "不支持该任务操作。")
@@ -1620,7 +1786,7 @@ def _command(connection, body, now):
             _require(task is None, "这项任务已在计划中。", "task_exists", 409)
             _, requirements, source_id = _plan_source(connection, scope, None, policy_id)
             _insert_task(connection, plan["id"], case, requirements, source_id, now)
-            connection.execute("INSERT OR IGNORE INTO query_plan_sources VALUES (?,?)", (plan["id"], source_id))
+            connection.execute("INSERT OR IGNORE INTO query_plan_sources(plan_id,query_id) VALUES (?,?)", (plan["id"], source_id))
         else:
             _require(task is not None, "未找到计划任务。", "not_found", 404)
             if action == "restore":
@@ -1701,6 +1867,7 @@ def _dispatch(method, path, body, match=None):
     if method == "POST":
         operations = {"/api/followup/members": _make_member,
                       "/api/followup/queries": lambda db, value, now: _make_query(db, value, now, match),
+                      "/api/followup/event-queries": _make_event_query,
                       "/api/followup/query-history/archive": _archive_query, "/api/followup/commands": _command}
         if path in operations:
             operation_id = _uuid(body.get("operationId"), "请提供有效的操作编号。")
