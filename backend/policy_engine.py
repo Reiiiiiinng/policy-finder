@@ -1078,7 +1078,7 @@ def build_evidence_chain(policy, profile, hit_scenes, missing):
     # ---- 第3 段：官方依据
     src = policy.get("source", {}) or {}
     ver = policy.get("verification", {}) or {}
-    pending = ver.get("status") == "to_verify"
+    pending = ver.get("status") != "verified"
     citation = {
         "department": src.get("department", ""),
         "document": "" if src.get("document") == "to_verify" else src.get("document", ""),
@@ -1098,6 +1098,113 @@ def build_evidence_chain(policy, profile, hit_scenes, missing):
     }
 
 
+def _pending_text(value):
+    return re.sub(r"[\s，。；、？?（）()]", "", str(value or "")).lower()
+
+
+def _merge_pending(items, category):
+    """只合并同类且明确相同的项目；所有 rawItemId 和来源引用都保留。"""
+    merged = []
+    indexes = {}
+    for item in items:
+        condition_key = item.get("conditionKey")
+        key = (condition_key if condition_key and not str(condition_key).startswith("other:")
+               else _pending_text(item["text"]))
+        if not key:
+            continue
+        if key not in indexes:
+            indexes[key] = len(merged)
+            merged.append(item)
+            continue
+        target = merged[indexes[key]]
+        target["rawItemIds"].extend(item["rawItemIds"])
+        target["sourceRefs"] = list(dict.fromkeys(target["sourceRefs"] + item["sourceRefs"]))
+        target["relatedConditionIds"] = list(dict.fromkeys(
+            target["relatedConditionIds"] + item["relatedConditionIds"]))
+    for index, item in enumerate(merged):
+        item["id"] = f"{category}:{index + 1}"
+        item["category"] = category
+    return merged
+
+
+def build_pending_evidence(policy, profile, evidence, missing, validity):
+    """统一管理三类待核对象；类别之间绝不互相去重或替代。"""
+    conditions = []
+    user_facts = []
+    official = []
+    raw_conditions = (policy.get("conditions") or {}).get("qualify", []) or []
+    asks = {item.get("key"): item.get("ask") for item in raw_conditions}
+    for index, row in enumerate(evidence.get("policy_conditions", []) or []):
+        if row.get("is_threshold") or row.get("informational"):
+            continue
+        state = row.get("state") or "unknown"
+        if state not in ("unknown", "failed", "unmet", "official_required"):
+            continue
+        key = row.get("key") or f"other:{index}"
+        conditions.append({
+            "conditionKey": key, "text": row.get("requirement") or row.get("label") or key,
+            "state": state, "critical": True,
+            "sourceRefs": [row["source_ref"]] if row.get("source_ref") else [],
+            "rawItemIds": [f"condition:{key}"], "relatedConditionIds": [],
+        })
+    raw_missing = list(missing) + list(policy.get("missing_information", []) or [])
+    for index, text in enumerate(raw_missing):
+        if not isinstance(text, str) or not text.strip():
+            continue
+        normalized = _pending_text(text)
+        linked = [row.get("conditionKey") for row in conditions
+                  if _pending_text(asks.get(row.get("conditionKey"))) == normalized]
+        user_facts.append({
+            "text": text.strip(), "state": "unknown", "critical": True,
+            "sourceRefs": [], "rawItemIds": [f"missing:{index}"],
+            "relatedConditionIds": linked,
+        })
+    if (policy.get("verification") or {}).get("status") != "verified":
+        official.append({"text": "政策一手来源待核验", "state": "to_verify", "critical": False,
+                         "sourceRefs": ["verification.status"], "rawItemIds": ["source:verification"],
+                         "relatedConditionIds": []})
+    if not ((policy.get("source") or {}).get("official_url")):
+        official.append({"text": "官方原文链接待核验", "state": "to_verify", "critical": False,
+                         "sourceRefs": ["source.official_url"], "rawItemIds": ["source:url"],
+                         "relatedConditionIds": []})
+    if (validity or {}).get("status") == "unknown":
+        official.append({"text": "政策当前效力待核验", "state": "to_verify", "critical": False,
+                         "sourceRefs": ["validity"], "rawItemIds": ["source:validity"],
+                         "relatedConditionIds": []})
+    return {
+        "user_facts": _merge_pending(user_facts, "user_fact_pending"),
+        "policy_conditions": _merge_pending(conditions, "policy_condition_pending"),
+        "official_sources": _merge_pending(official, "official_source_pending"),
+    }
+
+
+def pending_summary(pending):
+    counts = {key: len((pending or {}).get(key, []) or [])
+              for key in ("user_facts", "policy_conditions", "official_sources")}
+    counts["qualification_total"] = counts["user_facts"] + counts["policy_conditions"]
+    return counts
+
+
+def next_step_for(pending, conditions):
+    counts = pending_summary(pending)
+    failed = any(row.get("state") in ("failed", "unmet")
+                 for row in (pending.get("policy_conditions") or []))
+    if failed:
+        return "存在不满足的政策条件：建议暂缓办理，并向主管部门咨询替代路径。"
+    actions = []
+    if counts["qualification_total"]:
+        actions.append(f"先补充 {counts['user_facts']} 项用户信息、确认 "
+                       f"{counts['policy_conditions']} 项政策资格条件，完成前不代表已具备资格")
+    if counts["official_sources"]:
+        actions.append(f"还需先核验 {counts['official_sources']} 项政策官方来源或效力信息")
+    if actions:
+        return "下一步：" + "；".join(actions) + "。"
+    checkable = [row for row in conditions if not row.get("is_threshold")]
+    if checkable and all(row.get("state") == "met" for row in checkable):
+        return "当前可核对条件已满足；可咨询主管部门确认适用范围和办理要求，最终以核定为准。"
+    return "请查看政策依据并向主管部门确认适用条件；当前不能据此认定资格。"
+
+
 def assign_tier(result):
     """
     结果分层：只做展示分组，不改变推荐与否。
@@ -1106,7 +1213,11 @@ def assign_tier(result):
     待确认：仅年龄门槛命中、缺少生活事件支撑
     """
     if result.get("matched_scenes"):
-        if result.get("status") == "待确认":
+        pending = result.get("pending_evidence") or {}
+        critical_pending = any(item.get("critical", True)
+                               for key in ("user_facts", "policy_conditions")
+                               for item in pending.get(key, []) or [])
+        if result.get("status") == "待确认" or critical_pending:
             return "可能相关"
         return "强相关"
     return "待确认"
@@ -1165,6 +1276,15 @@ def score_policy(policy, profile, today=None):
         status = "待确认"
         score = min(score, 5)
 
+    evidence = build_evidence_chain(policy, profile, hit, missing)
+    pending = build_pending_evidence(policy, profile, evidence, missing, validity)
+    counts = pending_summary(pending)
+    if counts["qualification_total"]:
+        status = "待确认"
+    evidence["pending_evidence"] = pending
+    evidence["pending_summary"] = counts
+    evidence["pending_count"] = counts["qualification_total"]
+
     return {
         "policy_id": policy["policy_id"],
         "policy_name": policy["policy_name"],
@@ -1177,7 +1297,7 @@ def score_policy(policy, profile, today=None):
         "matched_scenes": hit,
         "missing_information": _dedup(list(missing) + list(policy.get("missing_information", []) or [])),
         "source_status": source_status,
-        "source_pending": source_status == "to_verify",
+        "source_pending": source_status != "verified",
         # 透传字段（展示用，不影响匹配结果）
         "source_department": policy_source.get("department", ""),
         "source_document_no": policy_source.get("document_no", ""),
@@ -1185,9 +1305,12 @@ def score_policy(policy, profile, today=None):
         "source_publish_date": policy_source.get("publish_date", ""),
         "source_checked_at": policy_verification.get("checked_at", ""),
         "service_note": policy.get("service_note", ""),
-        # 证据链与分层：纯展示派生，不参与任何判断，也不改变上面任何既有字段
-        "evidence": build_evidence_chain(policy, profile, hit, missing),
-        "tier": assign_tier({"status": status, "matched_scenes": hit}),
+        # 证据链、分类待核、分层与下一步均由同一集合同步派生，不改硬条件判断。
+        "evidence": evidence,
+        "pending_evidence": pending,
+        "pending_summary": counts,
+        "next_step": next_step_for(pending, evidence.get("policy_conditions", [])),
+        "tier": assign_tier({"status": status, "matched_scenes": hit, "pending_evidence": pending}),
         # 佛山库新增字段。全部为纯透传或纯派生：广州库缺这些字段时返回空值/None，
         # 既有调用方与基线输出完全不受影响。
         "policy_level": policy.get("policy_level", ""),

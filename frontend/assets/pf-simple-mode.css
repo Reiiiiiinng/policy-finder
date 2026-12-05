@@ -9,9 +9,8 @@ html.pf-simple .le-result-head h3 { font-size: calc(17px * var(--le-simple-scale
 html.pf-simple .le-heading h2,
 html.pf-simple .le-form-card h2,
 html.pf-simple .le-impact-card h2 { font-size: calc(18px * var(--le-simple-scale, 1.12)); }
-/* 次要内容收起：操作提示、已撤销折叠区、次要元数据时间戳提示 */
+/* 次要提示收起；撤销恢复区保留，避免简明模式失去纠错入口。 */
 html.pf-simple .le-hint,
-html.pf-simple .le-withdrawn,
 html.pf-simple .le-edit-row { display: none !important; }
 html.pf-simple .le-btn,
 html.pf-simple .le-primary { min-height: 52px; padding: 12px 22px; }

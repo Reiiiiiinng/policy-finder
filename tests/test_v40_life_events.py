@@ -90,9 +90,15 @@ class EventCrud(LifeEventsBase):
         event = self.dispatch("POST", "events", {
             "memberId": self.member, "eventType": "illness",
             "description": "母亲确诊高血压需要长期服药。"})["event"]
+        with self.assertRaises(FollowupError) as rejected:
+            self.dispatch("POST", f"events/{event['id']}", {
+                "description": "母亲确诊高血压，已开始长期服药。", "source": "official"})
+        self.assertEqual(rejected.exception.code, "untrusted_event_source")
+        self.assertEqual(rejected.exception.status, 403)
         updated = self.dispatch("POST", f"events/{event['id']}", {
-            "description": "母亲确诊高血压，已开始长期服药。", "source": "official"})
-        self.assertEqual(updated["event"]["source"], "official")
+            "description": "母亲确诊高血压，已开始长期服药。"})
+        self.assertEqual(updated["event"]["source"], "user_stated")
+        self.assertTrue(updated["requiresReconfirmation"])
         self.assertEqual(updated["event"]["revision"], 2)
         confirmed = self.dispatch("POST", f"events/{event['id']}/confirm", {"userConfirmed": True})
         self.assertTrue(confirmed["event"]["userConfirmed"])
@@ -147,8 +153,8 @@ class EventSceneMapping(LifeEventsBase):
 
     def test_scene_mapping_and_region_filter(self):
         self.dispatch("POST", "events", {
-            "memberId": self.member, "eventType": "retirement",
-            "description": "父亲退休。", "region": "广州市", "userConfirmed": False})
+            "memberId": self.member, "eventType": "income_drop",
+            "description": "家庭收入下降，经济困难。", "region": "广州市", "userConfirmed": False})
         self.dispatch("POST", "events", {
             "memberId": self.member, "eventType": "hospital_expense",
             "description": "住院自付较高。", "region": "佛山市"})
@@ -162,7 +168,7 @@ class EventSceneMapping(LifeEventsBase):
 
     def test_withdrawn_event_excluded_from_scenes(self):
         event = self.dispatch("POST", "events", {
-            "memberId": self.member, "eventType": "retirement", "description": "x"})["event"]
+            "memberId": self.member, "eventType": "meal_difficulty", "description": "吃饭困难"})["event"]
         active = self.events_rows()
         self.assertTrue(life_events._event_scenes(active, "广州市")[0])
         self.dispatch("POST", f"events/{event['id']}/withdraw", {"action": "withdraw"})
@@ -172,17 +178,19 @@ class EventSceneMapping(LifeEventsBase):
 
 class ImpactAnalysis(LifeEventsBase):
     def test_confirmed_event_drives_recommendations(self):
-        self.dispatch("POST", "events", {
+        event = self.dispatch("POST", "events", {
             "memberId": self.member, "eventType": "hospital_expense",
-            "description": "父亲住院，自付费用较高。", "region": "佛山市", "source": "user_stated"})
+            "description": "父亲住院，自付费用较高。", "region": "佛山市", "source": "user_stated"})["event"]
         impact = self.dispatch("POST", "events/impact", {
             "memberId": self.member, "region": "佛山市", "scope": "confirmed"})
         # 未确认事件不参与分析
         self.assertEqual(impact["scenes"], [])
         self.assertEqual(impact["results"], [])
-        impact_all = self.dispatch("POST", "events/impact", {
-            "memberId": self.member, "region": "佛山市", "scope": "all"})
-        event_id = impact_all["eventsConsidered"][0]
+        with self.assertRaises(FollowupError) as rejected:
+            self.dispatch("POST", "events/impact", {
+                "memberId": self.member, "region": "佛山市", "scope": "all"})
+        self.assertEqual(rejected.exception.code, "invalid_scope")
+        event_id = event["id"]
         self.dispatch("POST", f"events/{event_id}/confirm", {"userConfirmed": True})
         impact_all = self.dispatch("POST", "events/impact", {
             "memberId": self.member, "region": "佛山市", "scope": "confirmed"})
@@ -196,22 +204,24 @@ class ImpactAnalysis(LifeEventsBase):
                 self.assertIn(result["tier"], ("强相关", "可能相关", "待确认"))
 
     def test_region_mismatched_event_ignored(self):
-        self.dispatch("POST", "events", {
+        event = self.dispatch("POST", "events", {
             "memberId": self.member, "eventType": "hospital_expense",
-            "description": "住院。", "region": "广州市"})
+            "description": "住院。", "region": "广州市"})["event"]
+        self.dispatch("POST", f"events/{event['id']}/confirm", {"userConfirmed": True})
         impact = self.dispatch("POST", "events/impact", {
-            "memberId": self.member, "region": "佛山市", "scope": "all"})
+            "memberId": self.member, "region": "佛山市", "scope": "confirmed"})
         self.assertEqual(impact["scenes"], [])
 
     def test_hard_condition_blocks_result(self):
         """规则引擎硬条件仍然生效：显式不符的户籍事实会阻断带户籍要求的政策。"""
-        self.dispatch("POST", "events", {
+        event = self.dispatch("POST", "events", {
             "memberId": self.member, "eventType": "income_drop",
-            "description": "收入下降。", "region": "佛山市"})
+            "description": "收入下降，家庭经济困难。", "region": "佛山市"})["event"]
+        self.dispatch("POST", f"events/{event['id']}/confirm", {"userConfirmed": True})
         without_facts = self.dispatch("POST", "events/impact", {
-            "memberId": self.member, "region": "佛山市", "scope": "all"})
+            "memberId": self.member, "region": "佛山市", "scope": "confirmed"})
         with_facts = self.dispatch("POST", "events/impact", {
-            "memberId": self.member, "region": "佛山市", "scope": "all",
+            "memberId": self.member, "region": "佛山市", "scope": "confirmed",
             "facts": {"family_economic": "none"}})
         self.assertTrue(without_facts["scenes"])
         # 传入否定事实不应产生错误，也不应伪造资格

@@ -289,20 +289,34 @@
       ? renderEvidenceChain(matchRow.evidence, { selfMode: selfMode })
       : `<p style="color:var(--muted)">${escapeHtml(noCtx)}</p>`;
 
-    // ③ 还需要确认什么
-    const missingRaw = filterAnsweredMissing(p.missing_information, savedProfile);
-    const missing = missingRaw.map((x) => say(x));
-    const needConfirm = missing.length
-      ? `
-        <p class="q-lead">这些信息 AI 无法替您判断，需要您或受理单位确认后才成立。</p>
-        <ul class="missing-list">
-          ${missing.map((x) => `
-            <li>
-              <div class="mi-q">${escapeHtml(x)}</div>
-              <div class="mi-why">${escapeHtml(explainMissing(x))}</div>
-            </li>`).join('')}
-        </ul>`
-      : '<p>暂无必须补充的信息，但仍建议向受理单位核实适用口径后再办理。</p>';
+    // ③ 还需要确认什么：同一匹配上下文优先使用服务端分类待核集合。
+    const pendingEvidence = matchRow?.pending_evidence || matchRow?.evidence?.pending_evidence || null;
+    const pendingGroup = (title, items, className) => items?.length
+      ? `<div class="pending-category ${className}"><h4>${title}（${items.length} 项）</h4><ul class="missing-list">${items.map(item =>
+          `<li><div class="mi-q">${escapeHtml(item.text || '')}</div>${(item.sourceRefs || []).length ?
+            `<div class="mi-why">依据：${escapeHtml(item.sourceRefs.join('；'))}</div>` : ''}</li>`).join('')}</ul></div>` : '';
+    let needConfirm;
+    if (pendingEvidence) {
+      const grouped = pendingGroup('需要您补充或确认', pendingEvidence.user_facts, 'user-facts')
+        + pendingGroup('政策资格条件待确认', pendingEvidence.policy_conditions, 'policy-conditions')
+        + pendingGroup('政策官方来源待核验', pendingEvidence.official_sources, 'official-sources');
+      needConfirm = grouped || '<p>当前没有用户信息或政策资格待核项；仍需向受理单位核实适用口径。</p>';
+    } else {
+      const missingRaw = filterAnsweredMissing(p.missing_information, savedProfile);
+      const missing = missingRaw.map((x) => say(x));
+      const staticConditions = [...(p.conditions?.qualify || []),
+        ...(p.conditions?.other || []).map(text => ({requirement:text, state:'unknown'}))]
+        .filter(item => item.state !== 'met')
+        .map(item => ({text:item.requirement || item.label || '适用条件待核实', sourceRefs:item.source_ref ? [item.source_ref] : []}));
+      const sourcePending = [];
+      if (p.verification?.status !== 'verified') sourcePending.push({text:'政策一手来源待核验',sourceRefs:['verification.status']});
+      if (!p.source?.official_url) sourcePending.push({text:'官方原文链接待核验',sourceRefs:['source.official_url']});
+      if (p.validity?.status === 'unknown') sourcePending.push({text:'政策当前效力待核验',sourceRefs:['validity']});
+      needConfirm = pendingGroup('需要您补充或确认', missing.map(text => ({text,sourceRefs:[]})), 'user-facts')
+        + pendingGroup('政策资格条件待确认', staticConditions, 'policy-conditions')
+        + pendingGroup('政策官方来源待核验', sourcePending, 'official-sources')
+        || '<p>暂无必须补充的信息，但仍建议向受理单位核实适用口径后再办理。</p>';
+    }
 
     // ④ 去哪里核实（不是「怎么办理」——本平台不代办，只告诉用户去哪问）
     const srcDept = clean((p.source || {}).department);
@@ -448,7 +462,8 @@
       + renderThresholdNote(matchRow && matchRow.threshold_signal);
 
 
-    const conditionRows=matchRow?.evidence?.policy_conditions||p.conditions?.qualify||[];
+    const conditionRows=matchRow?.evidence?.policy_conditions||[...(p.conditions?.qualify||[]),
+      ...(p.conditions?.other||[]).map(text=>({requirement:text,state:'unknown'}))]||[];
     const conditionHTML=conditionRows.length?'<ul>'+conditionRows.map(c=>'<li>'+escapeHtml(c.requirement||c.label||'待核实')+'</li>').join('')+'</ul>':'<p>暂未提供可展示的结构化条件，请参阅下方政策依据。</p>';
     const materials=(p.materials||[]).filter(x=>typeof x==='string'||x?.item);
     const materialHTML=materials.length?'<h3>办理材料</h3><ul>'+materials.map(x=>'<li>'+escapeHtml(typeof x==='string'?x:x.item)+(x.source_ref?'（'+escapeHtml(x.source_ref)+'）':'')+(x.to_verify?'（材料要求待核实）':'')+'</li>').join('')+'</ul>':'';

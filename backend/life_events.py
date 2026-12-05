@@ -1,14 +1,4 @@
-"""V4.0 家庭生活事件台账与事件驱动权益发现。
-
-设计要点：
-- 事件是持久实体（迁移 v7 的 life_events 表），支持新增、修改、确认、撤销与恢复。
-- 事件来源必须区分：user_stated（用户陈述）/ system_inferred（系统推断）/
-  official（官方材料核实）。用户陈述不等于已核实事实，user_confirmed 由用户显式操作。
-- 事件到政策场景的映射是显式白名单（EVENT_TYPES），规则引擎（policy_engine）
-  负责全部硬条件检查与分层；本模块不越过引擎产生资格结论。
-- 权益影响分析（impact）只调用 engine.match_policies / build_evidence_chain，
-  不依赖 DeepSeek；AI 仅在既有页面里做可选解释，不进入本闭环。
-"""
+"""V4.1 家庭生活事件：确认生命周期、保守场景映射与来源可信门禁。"""
 import json
 import re
 from uuid import uuid4
@@ -16,118 +6,12 @@ from uuid import uuid4
 from followup_api import FollowupError, _json, _load, _member, _now, _require, _text, _uuid
 from followup_db import transaction
 from followup_identity import principal
+from life_event_provenance import validate_family_fact, validate_system_inference
+from life_event_semantics import EVENT_TYPES, RULE_ID, RULE_VERSION, analyze_events
 from v40_support import idempotent_write
 import policy_engine as engine
 
 REGION_KEYS = {"广州市": "guangzhou", "佛山市": "foshan"}
-
-EVENT_TYPES = {
-    "retirement": {
-        "label": "退休",
-        "scenes": {
-            "广州市": ["经济压力", "年龄增长"],
-            "佛山市": ["收入偏低", "家庭经济困难"],
-        },
-        "fields": ["family_economic"],
-    },
-    "age_stage": {
-        "label": "年龄达到特定阶段",
-        "scenes": {
-            "广州市": ["年龄增长"],
-            "佛山市": [],
-        },
-        "fields": [],
-    },
-    "income_drop": {
-        "label": "家庭收入下降",
-        "scenes": {
-            "广州市": ["经济压力"],
-            "佛山市": ["收入偏低", "家庭经济困难", "突发生活困难"],
-        },
-        "fields": ["family_economic"],
-    },
-    "illness": {
-        "label": "家庭成员患病",
-        "scenes": {
-            "广州市": ["医疗护理压力"],
-            "佛山市": ["长期服药", "门诊特定病种", "照护压力"],
-        },
-        "fields": ["insurance", "expense_scope"],
-    },
-    "hospital_expense": {
-        "label": "住院或较高医疗支出",
-        "scenes": {
-            "广州市": ["医疗护理压力"],
-            "佛山市": ["住院自付高", "大病医疗支出"],
-        },
-        "fields": ["insurance", "expense_scope"],
-    },
-    "mobility_decline": {
-        "label": "行动能力下降",
-        "scenes": {
-            "广州市": ["行动不便", "身体能力下降", "跌倒风险"],
-            "佛山市": ["照护压力"],
-        },
-        "fields": ["disability"],
-    },
-    "long_term_care": {
-        "label": "需要长期照护",
-        "scenes": {
-            "广州市": ["需要照护", "长期卧床"],
-            "佛山市": ["需要长期照护", "长期卧床", "照护压力", "洗澡不便"],
-        },
-        "fields": ["disability"],
-    },
-    "living_alone_change": {
-        "label": "独居或家庭照护人员变化",
-        "scenes": {
-            "广州市": ["独居", "子女无法陪伴"],
-            "佛山市": ["照护压力"],
-        },
-        "fields": [],
-    },
-    "unemployment": {
-        "label": "失业",
-        "scenes": {
-            "广州市": ["经济压力"],
-            "佛山市": ["收入偏低", "家庭经济困难", "突发生活困难"],
-        },
-        "fields": ["family_economic"],
-    },
-    "household_change": {
-        "label": "家庭成员新增或减少",
-        "scenes": {
-            "广州市": [],
-            "佛山市": ["突发生活困难"],
-        },
-        "fields": [],
-    },
-    "relocation": {
-        "label": "居住地变化",
-        "scenes": {
-            "广州市": [],
-            "佛山市": [],
-        },
-        "fields": ["hukou"],
-    },
-    "memory_decline": {
-        "label": "记忆或认知变化",
-        "scenes": {
-            "广州市": ["记忆下降"],
-            "佛山市": ["照护压力"],
-        },
-        "fields": [],
-    },
-    "meal_difficulty": {
-        "label": "吃饭困难",
-        "scenes": {
-            "广州市": ["吃饭困难"],
-            "佛山市": ["照护压力"],
-        },
-        "fields": [],
-    },
-}
-
 SOURCES = ("user_stated", "system_inferred", "official")
 SOURCE_LABELS = {
     "user_stated": "用户陈述（未经核实）",
@@ -136,38 +20,73 @@ SOURCE_LABELS = {
 }
 FACT_KEYS = ("hukou", "insurance", "disability", "family_economic", "expense_scope")
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+CONTENT_FIELDS = ("description", "event_type", "occurred_at", "region", "related_fields_json")
 
 
 def _events_path(path):
-    """拆分 /api/followup/v40/events... 的剩余路径段。"""
     return [segment for segment in path.split("/") if segment]
 
 
+def _source_label(row):
+    source = row["source"]
+    status = row["provenance_status"]
+    if source == "user_stated":
+        return "用户陈述（未经核实）"
+    if source == "official":
+        evidence = _load(row["source_evidence_json"], None)
+        if status == "verified" and isinstance(evidence, dict) and evidence.get("evidenceKind") == "family_fact":
+            return "官方材料核实"
+        return "历史官方来源待复核" if status == "legacy_review_required" else "官方来源待复核"
+    if status == "legacy_review_required":
+        return "历史系统推断待复核"
+    if status == "review_required":
+        return "系统推断待复核"
+    return "系统推断（待确认）"
+
+
+def _eligible(row):
+    if row["withdrawn_at"] is not None or not row["user_confirmed"]:
+        return False
+    if row["provenance_status"] not in ("current", "verified"):
+        return False
+    return row["source"] != "official" or row["provenance_status"] == "verified"
+
+
 def _row_view(row):
+    evidence = _load(row["source_evidence_json"], None)
     return {
-        "id": row["id"],
-        "memberId": row["member_id"],
-        "eventType": row["event_type"],
+        "id": row["id"], "memberId": row["member_id"], "eventType": row["event_type"],
         "eventTypeLabel": EVENT_TYPES.get(row["event_type"], {}).get("label", row["event_type"]),
-        "occurredAt": row["occurred_at"],
-        "description": row["description"],
-        "source": row["source"],
-        "sourceLabel": SOURCE_LABELS.get(row["source"], row["source"]),
+        "occurredAt": row["occurred_at"], "description": row["description"],
+        "source": row["source"], "sourceLabel": _source_label(row),
+        "provenanceStatus": row["provenance_status"],
+        "sourceEvidence": evidence if isinstance(evidence, dict) else None,
         "userConfirmed": bool(row["user_confirmed"]),
-        "relatedFields": _load(row["related_fields_json"], []),
-        "region": row["region"],
-        "withdrawnAt": row["withdrawn_at"],
-        "revision": row["revision"],
-        "createdAt": row["created_at"],
-        "updatedAt": row["updated_at"],
+        "analysisEligible": _eligible(row),
+        "relatedFields": _load(row["related_fields_json"], []), "region": row["region"],
+        "withdrawnAt": row["withdrawn_at"], "revision": row["revision"],
+        "createdAt": row["created_at"], "updatedAt": row["updated_at"],
     }
 
 
+def _snapshot(row):
+    return {key: row[key] for key in row.keys()} if row is not None else {}
+
+
+def _audit(connection, before, after, action, details=None):
+    """只追加审计；完整快照留在私有 SQLite，不写应用日志。"""
+    connection.execute(
+        """INSERT INTO life_event_audit(id,user_id,event_id,action,from_revision,to_revision,
+           before_json,after_json,details_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (str(uuid4()), after["user_id"], after["id"], action,
+         before["revision"] if before is not None else None, after["revision"],
+         _json(_snapshot(before)), _json(_snapshot(after)), _json(details or {}), after["updated_at"]),
+    )
+
+
 def _event(connection, event_id):
-    row = connection.execute(
-        "SELECT * FROM life_events WHERE id=? AND user_id=?",
-        (_uuid(event_id, "未找到该生活事件。"), principal.get()[0]),
-    ).fetchone()
+    row = connection.execute("SELECT * FROM life_events WHERE id=? AND user_id=?",
+                             (_uuid(event_id, "未找到该生活事件。"), principal.get()[0])).fetchone()
     _require(row is not None, "未找到该生活事件。", "not_found", 404)
     return row
 
@@ -203,117 +122,83 @@ def _validate_event(body, *, partial=False):
     return fields
 
 
-def _event_scenes(event_rows, region):
-    """事件 -> 场景信号。只映射目标地区政策库里真实存在的场景。"""
-    catalogue_scenes = {
-        scene for policy in _catalogue(region)["policies"]
-        for scene in (policy.get("match") or {}).get("scene_signals", [])
-    }
-    scenes = set()
-    contributors = {}
-    for row in event_rows:
-        if row["withdrawn_at"] is not None:
-            continue
-        if row["region"] and row["region"] != region:
-            continue
-        for scene in EVENT_TYPES.get(row["event_type"], {}).get("scenes", {}).get(region, []):
-            if scene in catalogue_scenes:
-                scenes.add(scene)
-                contributors.setdefault(scene, []).append(row["id"])
-    return scenes, contributors
+def _public_source(body):
+    source = body.get("source") or "user_stated"
+    _require(source == "user_stated", "浏览器只能提交用户陈述，不能声明系统推断或官方核实。",
+             "untrusted_event_source", 403)
+    _require(not any(key in body for key in ("sourceEvidence", "evidence", "allowedDomains")),
+             "客户端不能注入来源证据或官方域名白名单。", "untrusted_event_source", 403)
 
 
-def _catalogue(region):
-    return engine.load_database(engine.DATABASES[REGION_KEYS[region]])
+def _trusted_metadata(source, evidence, member_id, event_id, event_type, current_revision=None):
+    if source == "user_stated":
+        return "current", None
+    if source == "system_inferred":
+        provenance = validate_system_inference(evidence, member_id=member_id, event_id=event_id,
+                                               current_revision=current_revision)
+        return "current", _json(provenance)
+    if source == "official":
+        if not evidence:
+            raise FollowupError(422, "official_evidence_unavailable",
+                                "当前没有可追溯的真实家庭事实证据，不能标记官方核实。")
+        verified = validate_family_fact(evidence, member_id=member_id, event_id=event_id,
+                                        current_revision=current_revision)
+        _require(verified["factType"] == event_type, "家庭事实证据与事件类型不匹配。",
+                 "evidence_scope_mismatch", 422)
+        return "verified", _json(verified)
+    raise FollowupError(400, "invalid_source", "事件来源标记无效。")
 
 
-def impact(body):
-    """事件驱动的权益影响分析：规则引擎出结论，事件只提供场景证据。"""
+def _create(body, *, trusted=False, evidence=None):
     _require(isinstance(body, dict), "请求格式无效。", "invalid_input")
-    member_id = _uuid(body.get("memberId"), "未找到家庭成员。")
-    scope_mode = body.get("scope") or "confirmed"
-    _require(scope_mode in ("confirmed", "all"), "分析范围无效。", "invalid_scope")
-    region = body.get("region")
-    _require(region in ("广州市", "佛山市"), "请先选择广州市或佛山市。", "invalid_region")
-    age = body.get("age")
-    _require(age is None or (type(age) is int and 0 <= age <= 120), "年龄须为 0 至 120 的整数。", "invalid_age")
-    supplied = body.get("facts")
-    facts = {key: supplied[key] for key in FACT_KEYS if isinstance(supplied, dict) and key in supplied}
-    event_only = body.get("eventOnly") is True
-
-    with transaction() as connection:
-        _member(connection, member_id)
-        rows = connection.execute(
-            "SELECT * FROM life_events WHERE user_id=? AND member_id=? AND withdrawn_at IS NULL "
-            "ORDER BY updated_at DESC",
-            (principal.get()[0], member_id),
-        ).fetchall()
-        if scope_mode == "confirmed":
-            rows = [row for row in rows if row["user_confirmed"]]
-
-    catalogue = _catalogue(region)
-    scenes, contributors = _event_scenes(rows, region)
-    profile = engine.build_profile(text="", age=age, region=region)
-    profile["scenes"] = sorted(scenes)
-    for key, value in facts.items():
-        profile[key] = value
-    profile["missing_fields"] = engine.profile_missing_fields(profile)
-
-    results = engine.match_policies(catalogue, profile)
-    event_only_results = [result for result in results if result.get("matched_scenes")] if event_only else results
-    enriched = []
-    for result in event_only_results:
-        hit = result.get("matched_scenes") or []
-        event_ids = sorted({event_id for scene in hit for event_id in contributors.get(scene, [])})
-        enriched.append({
-            **result,
-            "hit_events": event_ids,
-            "hit_event_labels": [EVENT_TYPES.get(next(
-                (row["event_type"] for row in rows if row["id"] == event_id), ""), {}).get("label", "")
-                for event_id in event_ids],
-        })
-    return {
-        "region": region,
-        "memberId": member_id,
-        "scenes": sorted(scenes),
-        "eventsConsidered": [row["id"] for row in rows],
-        "profile": profile,
-        "results": enriched,
-        "total": len(enriched),
-        "disclaimer": "以下为基于已记录生活事件的初步提示，不代表已符合政策资格，最终以主管部门核定为准。",
-    }
-
-
-def _create(body):
-    fields = _validate_event(body)
+    if trusted:
+        fields = _validate_event(body)
+    else:
+        _public_source(body)
+        fields = _validate_event(body)
     now = _now()
     with transaction(write=True) as connection:
         member = _member(connection, body.get("memberId"))
 
         def produce():
-            event_id = str(uuid4())
+            event_id = _uuid(body.get("eventId"), "事件编号无效。") if trusted and body.get("eventId") else str(uuid4())
+            status, source_evidence = _trusted_metadata(
+                fields["source"], evidence, member["id"], event_id, fields["event_type"])
             connection.execute(
-                """INSERT INTO life_events (id, user_id, member_id, event_type, occurred_at, description,
-                    source, user_confirmed, related_fields_json, region, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO life_events(id,user_id,member_id,event_type,occurred_at,description,
+                   source,user_confirmed,related_fields_json,region,created_at,updated_at,
+                   provenance_status,scene_decisions_json,source_evidence_json)
+                   VALUES (?,?,?,?,?,?,?,0,?,?,?,?,?,'{}',?)""",
                 (event_id, principal.get()[0], member["id"], fields["event_type"], fields["occurred_at"],
-                 fields["description"], fields["source"], 0, fields["related_fields_json"],
-                 fields["region"], now, now),
+                 fields["description"], fields["source"], fields["related_fields_json"],
+                 fields["region"], now, now, status, source_evidence),
             )
             row = connection.execute("SELECT * FROM life_events WHERE id=?", (event_id,)).fetchone()
+            _audit(connection, None, row, "create", {"source": row["source"], "provenanceStatus": status})
             return {"event": _row_view(row)}
 
-        # operationId 幂等：前端重试同一编号不会重复创建事件。
-        return idempotent_write(connection, body, "v40/events", now, produce)
+        operation_body = dict(body)
+        if trusted and evidence is not None:
+            operation_body["trustedEvidence"] = evidence
+        return idempotent_write(connection, operation_body, "v40/events", now, produce)
 
 
-def _update(event_id, body):
+def _same_value(key, fields, row):
+    if key not in fields:
+        return True
+    if key == "related_fields_json":
+        return sorted(_load(fields[key], [])) == sorted(_load(row[key], []))
+    return fields[key] == row[key]
+
+
+def _update(event_id, body, *, trusted=False, evidence=None):
     _require(isinstance(body, dict), "请求格式无效。", "invalid_input")
+    if not trusted:
+        _public_source(body)
     fields = _validate_event(body, partial=True)
     now = _now()
     with transaction(write=True) as connection:
         row = _event(connection, event_id)
-        # 乐观并发：两处同时编辑同一条事件时，过期版本被拒绝（409），数据不被覆盖。
         expected = body.get("expectedRevision")
         if expected is not None:
             _require(type(expected) is int and expected >= 0, "请提供有效的数据版本。", "invalid_input")
@@ -321,13 +206,45 @@ def _update(event_id, body):
                      f"这条事件已在另一页面更新（当前版本 {row['revision']}）。请刷新后重试。",
                      "revision_conflict", 409)
         _require(row["withdrawn_at"] is None, "该事件已撤销，请先恢复再修改。", "event_withdrawn", 409)
-        assignments = ", ".join(f"{key} = ?" for key in fields)
+        content_changed = any(not _same_value(key, fields, row) for key in CONTENT_FIELDS)
+        source_changed = "source" in fields and fields["source"] != row["source"]
+        evidence_reviewed = trusted and evidence is not None
+        if source_changed and not trusted:
+            raise FollowupError(409, "source_transition_requires_review", "来源变更必须走独立复核流程。")
+        if not content_changed and not source_changed and not evidence_reviewed:
+            return {"event": _row_view(row), "changed": False, "requiresReconfirmation": False}
+
+        new_source = fields.get("source", row["source"])
+        status = row["provenance_status"]
+        source_evidence = row["source_evidence_json"]
+        confirmed = row["user_confirmed"]
+        decisions = row["scene_decisions_json"]
+        if trusted and (source_changed or evidence_reviewed):
+            target_revision = row["revision"] + (1 if content_changed else 0)
+            status, source_evidence = _trusted_metadata(new_source, evidence, row["member_id"], row["id"],
+                                                        fields.get("event_type", row["event_type"]), target_revision)
+            confirmed = 0
+        if content_changed:
+            confirmed = 0
+            decisions = "{}"
+            if not trusted or evidence is None:
+                source_evidence = None
+                status = "current" if new_source == "user_stated" else "review_required"
+        assignments = dict(fields)
+        assignments.update({"user_confirmed": confirmed, "scene_decisions_json": decisions,
+                            "provenance_status": status, "source_evidence_json": source_evidence})
+        sql = ", ".join(f"{key}=?" for key in assignments)
         connection.execute(
-            f"UPDATE life_events SET {assignments}, updated_at = ?, revision = revision + 1 WHERE id = ?",
-            (*fields.values(), now, row["id"]),
-        )
-        row = connection.execute("SELECT * FROM life_events WHERE id=?", (row["id"],)).fetchone()
-    return {"event": _row_view(row)}
+            f"UPDATE life_events SET {sql},updated_at=?,revision=revision+1 WHERE id=?",
+            (*assignments.values(), now, row["id"]))
+        updated = connection.execute("SELECT * FROM life_events WHERE id=?", (row["id"],)).fetchone()
+        changed_fields = [key for key in CONTENT_FIELDS if not _same_value(key, fields, row)]
+        action = "content_changed" if content_changed else "evidence_reviewed" if evidence_reviewed else "source_changed"
+        _audit(connection, row, updated, action,
+               {"changedFields": changed_fields, "sourceChanged": source_changed})
+    return {"event": _row_view(updated), "changed": True,
+            "requiresReconfirmation": bool(content_changed or source_changed or evidence_reviewed),
+            "message": "内容已变化，请重新确认" if content_changed else "来源复核已更新，请重新确认"}
 
 
 def _set_confirmed(event_id, body):
@@ -337,12 +254,21 @@ def _set_confirmed(event_id, body):
     with transaction(write=True) as connection:
         row = _event(connection, event_id)
         _require(row["withdrawn_at"] is None, "已撤销的事件不能确认。", "event_withdrawn", 409)
+        status = row["provenance_status"]
+        if confirmed and status in ("legacy_review_required", "review_required"):
+            if row["source"] == "user_stated" and status == "legacy_review_required":
+                status = "current"
+            elif row["source"] != "user_stated":
+                raise FollowupError(409, "provenance_review_required",
+                                    "请先完成该来源的对应复核，再重新确认。")
+        _require(not confirmed or row["source"] != "official" or status == "verified",
+                 "官方来源缺少真实有效证据，不能确认。", "official_evidence_unavailable", 422)
         connection.execute(
-            "UPDATE life_events SET user_confirmed = ?, updated_at = ?, revision = revision + 1 WHERE id = ?",
-            (1 if confirmed else 0, now, row["id"]),
-        )
-        row = connection.execute("SELECT * FROM life_events WHERE id=?", (row["id"],)).fetchone()
-    return {"event": _row_view(row)}
+            "UPDATE life_events SET user_confirmed=?,provenance_status=?,updated_at=?,revision=revision+1 WHERE id=?",
+            (1 if confirmed else 0, status, now, row["id"]))
+        updated = connection.execute("SELECT * FROM life_events WHERE id=?", (row["id"],)).fetchone()
+        _audit(connection, row, updated, "confirm" if confirmed else "unconfirm")
+    return {"event": _row_view(updated)}
 
 
 def _withdraw(event_id, body):
@@ -353,19 +279,126 @@ def _withdraw(event_id, body):
         row = _event(connection, event_id)
         if action == "withdraw":
             _require(row["withdrawn_at"] is None, "该事件已撤销。", "event_withdrawn", 409)
-            connection.execute(
-                "UPDATE life_events SET withdrawn_at = ?, user_confirmed = 0, updated_at = ?, "
-                "revision = revision + 1 WHERE id = ?",
-                (now, now, row["id"]),
-            )
+            withdrawn_at = now
         else:
             _require(row["withdrawn_at"] is not None, "该事件未被撤销。", "event_not_withdrawn", 409)
-            connection.execute(
-                "UPDATE life_events SET withdrawn_at = NULL, updated_at = ?, revision = revision + 1 WHERE id = ?",
-                (now, row["id"]),
-            )
-        row = connection.execute("SELECT * FROM life_events WHERE id=?", (row["id"],)).fetchone()
-    return {"event": _row_view(row)}
+            withdrawn_at = None
+        status = row["provenance_status"]
+        evidence = row["source_evidence_json"]
+        if row["source"] == "system_inferred":
+            status = "review_required"
+            evidence = None
+        connection.execute(
+            """UPDATE life_events SET withdrawn_at=?,user_confirmed=0,scene_decisions_json='{}',
+               provenance_status=?,source_evidence_json=?,updated_at=?,revision=revision+1 WHERE id=?""",
+            (withdrawn_at, status, evidence, now, row["id"]))
+        updated = connection.execute("SELECT * FROM life_events WHERE id=?", (row["id"],)).fetchone()
+        _audit(connection, row, updated, action, {"previousWithdrawnAt": row["withdrawn_at"]})
+    return {"event": _row_view(updated)}
+
+
+def _catalogue(region):
+    return engine.load_database(engine.DATABASES[REGION_KEYS[region]])
+
+
+def _event_scenes(event_rows, region):
+    analysis = analyze_events(event_rows, region, _catalogue(region))
+    return analysis["scenes"], analysis["contributors"]
+
+
+def impact(body):
+    _require(isinstance(body, dict), "请求格式无效。", "invalid_input")
+    member_id = _uuid(body.get("memberId"), "未找到家庭成员。")
+    _require((body.get("scope") or "confirmed") == "confirmed",
+             "事件分析只允许使用已确认且有效的数据。", "invalid_scope")
+    region = body.get("region")
+    _require(region in REGION_KEYS, "请先选择广州市或佛山市。", "invalid_region")
+    age = body.get("age")
+    _require(age is None or (type(age) is int and 0 <= age <= 120), "年龄须为 0 至 120 的整数。", "invalid_age")
+    supplied = body.get("facts")
+    facts = {key: supplied[key] for key in FACT_KEYS if isinstance(supplied, dict) and key in supplied}
+    with transaction() as connection:
+        _member(connection, member_id)
+        rows = connection.execute(
+            "SELECT * FROM life_events WHERE user_id=? AND member_id=? AND withdrawn_at IS NULL "
+            "ORDER BY updated_at DESC", (principal.get()[0], member_id)).fetchall()
+        rows = [row for row in rows if _eligible(row)]
+    catalogue = _catalogue(region)
+    analysis = analyze_events(rows, region, catalogue)
+    scenes = analysis["scenes"]
+    contributors = analysis["contributors"]
+    profile = engine.build_profile(text="", age=age, region=region)
+    profile["scenes"] = sorted(scenes)
+    for key, value in facts.items():
+        profile[key] = value
+    profile["missing_fields"] = engine.profile_missing_fields(profile)
+    results = engine.match_policies(catalogue, profile) if scenes else []
+    enriched = []
+    for result in results:
+        hit = result.get("matched_scenes") or []
+        if not hit:
+            continue
+        event_ids = sorted({event_id for scene in hit for event_id in contributors.get(scene, [])})
+        if not event_ids:
+            continue
+        enriched.append({**result, "hit_events": event_ids,
+                         "hit_event_labels": [EVENT_TYPES.get(next(
+                             (row["event_type"] for row in rows if row["id"] == event_id), ""), {}).get("label", "")
+                             for event_id in event_ids]})
+    if not rows:
+        empty_reason = "no_confirmed_events"
+    elif analysis["sceneConflicts"]:
+        empty_reason = "scene_conflict"
+    elif not scenes and analysis["sceneReview"]:
+        empty_reason = "scene_confirmation_required"
+    elif not scenes and analysis["negatedScenes"]:
+        empty_reason = "negated_scenes_excluded"
+    elif not scenes:
+        empty_reason = "no_confirmed_scenes"
+    elif not enriched:
+        empty_reason = "no_matching_policies"
+    else:
+        empty_reason = None
+    return {
+        "region": region, "memberId": member_id, "scenes": sorted(scenes),
+        "eventsConsidered": [row["id"] for row in rows], "profile": profile,
+        "sceneReview": analysis["sceneReview"], "negatedScenes": analysis["negatedScenes"],
+        "sceneConflicts": analysis["sceneConflicts"], "results": enriched,
+        "total": len(enriched), "emptyReason": empty_reason,
+        "eventOnly": True, "generalNotices": [],
+        "disclaimer": "以下为基于已确认有效生活事件的初步提示，不代表已符合政策资格，最终以主管部门核定为准。",
+    }
+
+
+def _set_scene_decision(event_id, body):
+    scene = body.get("scene")
+    region = body.get("region")
+    decision = body.get("decision")
+    _require(region in REGION_KEYS and isinstance(scene, str), "推断场景或地区无效。", "invalid_scene")
+    _require(decision in ("confirmed", "rejected", "pending"), "场景确认状态无效。", "invalid_scene_decision")
+    now = _now()
+    with transaction(write=True) as connection:
+        row = _event(connection, event_id)
+        _require(row["withdrawn_at"] is None, "已撤销事件不能确认推断。", "event_withdrawn", 409)
+        _require(_eligible(row), "请先确认事件，再逐项确认系统推断。", "event_not_confirmed", 409)
+        expected = body.get("expectedRevision")
+        _require(expected is None or expected == row["revision"], "事件已更新，请刷新后再确认推断。",
+                 "revision_conflict", 409)
+        analysis = analyze_events([row], region, _catalogue(region))
+        candidate = next((item for item in analysis["sceneReview"] if item["scene"] == scene), None)
+        _require(candidate is not None, "该场景不是当前事件可确认的系统推断。", "invalid_scene")
+        provenance = validate_system_inference(candidate["provenance"], member_id=row["member_id"], event_id=row["id"])
+        decisions = _load(row["scene_decisions_json"], {})
+        decisions[f"{region}:{scene}"] = {"decision": decision, "provenance": provenance,
+                                          "decidedAt": now}
+        connection.execute(
+            "UPDATE life_events SET scene_decisions_json=?,updated_at=?,revision=revision+1 WHERE id=?",
+            (_json(decisions), now, row["id"]))
+        updated = connection.execute("SELECT * FROM life_events WHERE id=?", (row["id"],)).fetchone()
+        _audit(connection, row, updated, "scene_decision",
+               {"region": region, "scene": scene, "decision": decision,
+                "ruleId": RULE_ID, "ruleVersion": RULE_VERSION})
+    return {"event": _row_view(updated), "sceneDecision": decisions[f"{region}:{scene}"]}
 
 
 def list_events(query):
@@ -374,30 +407,22 @@ def list_events(query):
     with transaction() as connection:
         if member_id:
             member = _member(connection, member_id, allow_archived=True)
-            rows = connection.execute(
-                "SELECT * FROM life_events WHERE user_id=? AND member_id=? "
-                "ORDER BY withdrawn_at IS NOT NULL, updated_at DESC",
-                (principal.get()[0], member["id"]),
-            ).fetchall()
+            rows = connection.execute("SELECT * FROM life_events WHERE user_id=? AND member_id=? "
+                                      "ORDER BY withdrawn_at IS NOT NULL,updated_at DESC",
+                                      (principal.get()[0], member["id"])).fetchall()
         else:
-            rows = connection.execute(
-                "SELECT * FROM life_events WHERE user_id=? "
-                "ORDER BY withdrawn_at IS NOT NULL, updated_at DESC",
-                (principal.get()[0],),
-            ).fetchall()
+            rows = connection.execute("SELECT * FROM life_events WHERE user_id=? "
+                                      "ORDER BY withdrawn_at IS NOT NULL,updated_at DESC",
+                                      (principal.get()[0],)).fetchall()
     events = [_row_view(row) for row in rows if include_withdrawn or row["withdrawn_at"] is None]
-    return {
-        "events": events,
-        "eventTypes": [
-            {"type": key, "label": item["label"], "scenes": item["scenes"], "fields": item["fields"]}
-            for key, item in EVENT_TYPES.items()
-        ],
-        "sources": SOURCE_LABELS,
-    }
+    return {"events": events,
+            "eventTypes": [{"type": key, "label": item["label"], "scenes": item["scenes"],
+                            "directScenes": item["direct"], "inferredScenes": item["inferred"],
+                            "fields": item["fields"]} for key, item in EVENT_TYPES.items()],
+            "sources": SOURCE_LABELS}
 
 
-def dispatch(method, path, body, query=None):
-    """路由 /api/followup/v40/events*。query 为 GET 查询参数字典。"""
+def _dispatch(method, path, body, query=None, trusted=False, evidence=None):
     parts = _events_path(path)
     _require(parts and parts[0] == "events", "未知的生活事件接口。", "not_found", 404)
     if len(parts) == 2 and parts[1] == "impact":
@@ -408,7 +433,7 @@ def dispatch(method, path, body, query=None):
         if method == "GET":
             return list_events(query or {})
         if method == "POST":
-            return _create(body)
+            return _create(body, trusted=trusted, evidence=evidence)
         raise FollowupError(405, "method_not_allowed", "该接口不支持此请求方式。")
     event_id = parts[1]
     action = parts[2] if len(parts) > 2 else None
@@ -420,10 +445,22 @@ def dispatch(method, path, body, query=None):
             return _set_confirmed(event_id, body)
         if action == "withdraw":
             return _withdraw(event_id, body)
+        if action == "scenes":
+            return _set_scene_decision(event_id, body)
         if action == "impact":
             body = dict(body or {})
             body["eventId"] = event_id
             return impact(body)
         if action is None:
-            return _update(event_id, body)
+            return _update(event_id, body, trusted=trusted, evidence=evidence)
     raise FollowupError(405, "method_not_allowed", "该接口不支持此请求方式。")
+
+
+def dispatch(method, path, body, query=None):
+    """公共浏览器入口：不能通过参数提升为可信来源。"""
+    return _dispatch(method, path, body, query=query, trusted=False)
+
+
+def trusted_dispatch(method, path, body, query=None, *, evidence=None):
+    """仅供服务端内部流程调用；official 仍须真实 family_fact 证据。"""
+    return _dispatch(method, path, body, query=query, trusted=True, evidence=evidence)

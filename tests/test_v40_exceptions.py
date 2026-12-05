@@ -85,8 +85,12 @@ class RevisionConflict(unittest.TestCase):
 class DegradedScenarios(unittest.TestCase):
     def test_no_confirmed_events_returns_empty_without_fabrication(self):
         with ident.scope(ident.LOCAL):
+            member_id = str(uuid4())
+            with fdb.transaction(write=True) as db:
+                db.execute("INSERT INTO members(id,user_id,name,relationship,created_at,updated_at) "
+                           "VALUES (?,?,'空事件成员','father',1,1)", (member_id, ident.LOCAL[0]))
             result = life_events.dispatch("POST", "events/impact", {
-                "memberId": _shared["member"], "region": "佛山市", "scope": "confirmed"})
+                "memberId": member_id, "region": "佛山市", "scope": "confirmed"})
             self.assertEqual(result["results"], [])
             self.assertIn("不代表", result["disclaimer"])
 
@@ -96,13 +100,18 @@ class DegradedScenarios(unittest.TestCase):
         saved = os.environ.pop("DEEPSEEK_API_KEY", None)
         try:
             with ident.scope(ident.LOCAL):
-                life_events.dispatch("POST", "events", {
+                event = life_events.dispatch("POST", "events", {
                     "memberId": _shared["member"], "eventType": "hospital_expense",
-                    "description": "住院自付较高。", "region": "佛山市"})
+                    "description": "住院自付较高。", "region": "佛山市"})["event"]
                 life_events.dispatch("POST", "events/impact", {
                     "memberId": _shared["member"], "region": "佛山市", "scope": "confirmed"})
+                with self.assertRaises(api.FollowupError) as rejected:
+                    life_events.dispatch("POST", "events/impact", {
+                        "memberId": _shared["member"], "region": "佛山市", "scope": "all"})
+                self.assertEqual(rejected.exception.code, "invalid_scope")
+                life_events.dispatch("POST", f"events/{event['id']}/confirm", {"userConfirmed": True})
                 result = life_events.dispatch("POST", "events/impact", {
-                    "memberId": _shared["member"], "region": "佛山市", "scope": "all"})
+                    "memberId": _shared["member"], "region": "佛山市", "scope": "confirmed"})
                 self.assertGreater(result["total"], 0)
         finally:
             if saved is not None:

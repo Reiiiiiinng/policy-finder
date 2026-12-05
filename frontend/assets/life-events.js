@@ -3,11 +3,22 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const state = { members: [], member: null, events: [], registry: [], sources: {}, busy: false };
+  const state = { members: [], member: null, events: [], registry: [], sources: {}, busy: false, impactSeq: 0 };
 
   const show = (node, message, isError) => {
     node.textContent = message || '';
     node.classList.toggle('le-error', Boolean(isError));
+  };
+
+  const clearImpact = () => {
+    state.impactSeq += 1;
+    $('impactResults').innerHTML = '';
+    $('impactScenes').innerHTML = '';
+    $('sceneReview').innerHTML = '';
+    $('impactEmpty').hidden = true;
+    $('runImpact').disabled = false;
+    $('impactResults').setAttribute('aria-busy', 'false');
+    show($('impactStatus'), '');
   };
 
   const escapeHtml = value => String(value ?? '')
@@ -85,7 +96,9 @@
     if (!state.member) return;
     $('eventList').setAttribute('aria-busy', 'true');
     try {
-      const query = state.member ? `v40/events?memberId=${encodeURIComponent(state.member)}` : 'v40/events';
+      const query = state.member
+        ? `v40/events?memberId=${encodeURIComponent(state.member)}&includeWithdrawn=1`
+        : 'v40/events?includeWithdrawn=1';
       const listing = await window.PFBusiness.request(query);
       state.events = listing.events || [];
       paintRegistry(listing);
@@ -127,6 +140,7 @@
       await window.PFBusiness.write('v40/events', body);
       show($('formStatus'), '已保存。这条事件目前是「用户陈述」，需要您确认后才会用于权益分析。');
       resetForm();
+      clearImpact();
       await loadEvents();
     } catch (error) {
       show($('formStatus'), '保存失败：' + (error.message || '请稍后重试'), true);
@@ -160,8 +174,10 @@
       if (!text) return;
       button.disabled = true;
       try {
-        await window.PFBusiness.write(`v40/events/${encodeURIComponent(id)}`,
+        const result = await window.PFBusiness.write(`v40/events/${encodeURIComponent(id)}`,
           { description: text, expectedRevision: Number(article.dataset.revision) || undefined });
+        show($('formStatus'), result.message || '内容无实质变化，原确认状态保持有效。');
+        clearImpact();
         await loadEvents();
       } catch (error) {
         show($('formStatus'), '修改失败：' + (error.message || '请稍后重试'), true);
@@ -179,6 +195,7 @@
       } else if (action === 'restore') {
         await window.PFBusiness.write(`v40/events/${encodeURIComponent(id)}/withdraw`, { action: 'restore' });
       }
+      clearImpact();
       await loadEvents();
     } catch (error) {
       show($('formStatus'), '操作未完成：' + (error.message || '请稍后重试'), true);
@@ -187,8 +204,8 @@
   }
 
   const TIER_CLASS = { '强相关': 'le-tier-strong', '可能相关': 'le-tier-possible', '待确认': 'le-tier-tentative' };
-  const CONDITION_STATE = { met: '已满足', unmet: '不满足', unknown: '待确认' };
-  const CONDITION_CLASS = { met: 'le-cond-met', unmet: 'le-cond-unmet', unknown: 'le-cond-unknown' };
+  const CONDITION_STATE = { met: '已满足', unmet: '不满足', failed: '不满足', unknown: '待确认' };
+  const CONDITION_CLASS = { met: 'le-cond-met', unmet: 'le-cond-unmet', failed: 'le-cond-unmet', unknown: 'le-cond-unknown' };
 
   function resultCard(result) {
     const hitEvents = (result.hit_event_labels || []).filter(Boolean);
@@ -196,15 +213,16 @@
     const basis = Array.isArray(evidence.profile_basis) ? evidence.profile_basis : [];
     const conditions = Array.isArray(evidence.policy_conditions) ? evidence.policy_conditions : [];
     const shownConditions = conditions.filter(item => !item.is_threshold);
-    const unknownCount = shownConditions.filter(item => (item.state || 'unknown') === 'unknown').length;
-    const unmetCount = shownConditions.filter(item => item.state === 'unmet').length;
     const citation = evidence.citation || {};
     const validity = result.validity || {};
-    const pending = result.missing_information || [];
+    const pending = result.pending_evidence || evidence.pending_evidence || {};
+    const userPending = Array.isArray(pending.user_facts) ? pending.user_facts : [];
+    const conditionPending = Array.isArray(pending.policy_conditions) ? pending.policy_conditions : [];
+    const officialPending = Array.isArray(pending.official_sources) ? pending.official_sources : [];
     const materials = Array.isArray(result.materials) ? result.materials : [];
     const validityText = validity.status === 'active'
       ? `有效（${validity.effective_from ? validity.effective_from + ' 起' : ''}${validity.expires_at ? '，至 ' + validity.expires_at : ''}）`
-      : (validity.message || '时效待核验');
+      : (validity.message || '效力待核验');
     const materialButtons = materials.length
       ? `<p class="le-source">所需材料：${materials.map(item => {
           const name = typeof item === 'string' ? item : (item.item || '');
@@ -219,15 +237,21 @@
       const state = CONDITION_STATE[item.state || 'unknown'] || '待确认';
       const cls = CONDITION_CLASS[item.state || 'unknown'] || 'le-cond-unknown';
       const detail = [item.evidence, item.source_ref].filter(Boolean).map(escapeHtml).join(' · ');
+      const requirement = item.requirement || item.label || '';
+      const conditionText = item.label && item.requirement && item.label !== item.requirement
+        ? `${item.label}：${item.requirement}` : requirement;
       return `<li><span class="le-cond-state ${cls}">${state}</span>
-        <span class="le-cond-body">${escapeHtml(item.label || '')}${detail ? '：' + detail : ''}</span></li>`;
+        <span class="le-cond-body">${escapeHtml(conditionText)}${detail ? '：' + detail : ''}</span></li>`;
     }).join('');
-    const nextStep = unmetCount
-      ? '存在不满足的条件：建议暂缓办理，可向主管部门咨询替代路径。'
-      : unknownCount
-        ? `下一步：先确认上列 ${unknownCount} 项待确认条件，再进行办理准备。`
-        : '所示条件均已满足，可进入办理准备或向主管部门咨询。';
-    return `<article class="le-result">
+    const pendingList = (title, items, className) => items.length
+      ? `<div class="le-pending-group ${className}"><h4>${title}（${items.length} 项）</h4><ul>${items.map(item =>
+          `<li>${escapeHtml(item.text || item.label || '')}</li>`).join('')}</ul></div>` : '';
+    const fallbackPending = (result.missing_information || []).length + shownConditions.filter(item =>
+      ['unknown', 'unmet', 'failed'].includes(item.state || 'unknown')).length;
+    const nextStep = result.next_step || (fallbackPending
+      ? '仍有用户信息或政策资格条件需要确认，请先完成核对。'
+      : '请向主管部门确认适用条件；当前不能据此认定资格。');
+    return `<article class="le-result" data-policy-id="${escapeHtml(result.policy_id)}">
       <div class="le-result-head">
         <h3>${escapeHtml(result.policy_name)}</h3>
         <span class="le-tier ${TIER_CLASS[result.tier] || 'le-tier-tentative'}">${escapeHtml(result.tier || result.status || '')}</span>
@@ -239,7 +263,9 @@
         escapeHtml(item.label || item.text || '')).join('；')}</dd></dl>` : ''}
       ${conditionRows ? `<ul class="le-conditions">${conditionRows}</ul>` : ''}
       ${citation.quote ? `<p class="le-source">条款引用：${escapeHtml(citation.quote)}</p>` : ''}
-      ${pending.length ? `<p class="le-pending">还需确认：${pending.map(escapeHtml).join('；')}</p>` : ''}
+      ${pendingList('需要您补充或确认', userPending, 'le-user-pending')}
+      ${pendingList('政策资格条件待确认', conditionPending, 'le-condition-pending')}
+      ${pendingList('政策官方来源待核验', officialPending, 'le-official-pending')}
       ${materialButtons}
       <p class="le-next">${escapeHtml(nextStep)}</p>
       <p class="le-source">依据：${escapeHtml(result.source_department || '')}
@@ -253,11 +279,11 @@
 
   async function runImpact() {
     if (!state.member) return;
+    const memberId = state.member;
+    const seq = ++state.impactSeq;
     const ageRaw = $('impactAge').value.trim();
     const body = {
-      memberId: state.member,
-      region: $('impactRegion').value,
-      scope: 'confirmed',
+      memberId, region: $('impactRegion').value, scope: 'confirmed', eventOnly: true,
       age: ageRaw ? Number(ageRaw) : null,
     };
     if (body.age !== null && (!Number.isInteger(body.age) || body.age < 0 || body.age > 120)) {
@@ -269,36 +295,82 @@
     show($('impactStatus'), '正在按已确认事件核对政策…');
     try {
       const response = await fetch('/api/followup/v40/events/impact', {
-        method: 'POST',
-        cache: 'no-store',
+        method: 'POST', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'X-PF-Local': '1' },
         body: JSON.stringify(body),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || '分析未完成，请稍后重试。');
+      if (seq !== state.impactSeq || memberId !== state.member) return;
       paintImpact(data);
-      show($('impactStatus'), '');
     } catch (error) {
+      if (seq !== state.impactSeq) return;
       show($('impactStatus'), error.message || '分析未完成，请稍后重试。', true);
       $('impactResults').innerHTML = '';
       $('impactScenes').innerHTML = '';
+      $('sceneReview').innerHTML = '';
     } finally {
-      $('runImpact').disabled = false;
-      $('impactResults').setAttribute('aria-busy', 'false');
+      if (seq === state.impactSeq) {
+        $('runImpact').disabled = false;
+        $('impactResults').setAttribute('aria-busy', 'false');
+      }
     }
   }
 
   function paintImpact(data) {
-    const member = state.members.find(item => item.id === state.member);
+    const member = state.members.find(item => item.id === data.memberId);
     $('impactScenes').innerHTML = (data.scenes || []).map(scene =>
-      `<span class="le-chip">${escapeHtml(scene)}</span>`).join('');
+      `<span class="le-chip">${escapeHtml(scene)}</span>`).join('') +
+      (data.negatedScenes || []).map(scene => `<span class="le-chip le-negated">已排除：${escapeHtml(scene)}</span>`).join('');
+    const review = data.sceneReview || [];
+    $('sceneReview').innerHTML = review.length ? `<section class="le-inference-box">
+      <h3>系统推断，需要逐项核对</h3><p>这些场景不是已确认事实；确认前不会参与推荐。</p>
+      ${review.map(item => `<article class="le-inference" data-scene="${escapeHtml(item.scene)}">
+        <strong>${escapeHtml(item.scene)}</strong><span>系统推断 · ${escapeHtml(item.provenance?.ruleVersion || '')}</span>
+        <div class="le-event-actions">
+          ${item.decision !== 'confirmed' ? `<button type="button" class="le-btn" data-scene-decision="confirmed"
+            data-event-id="${escapeHtml(item.eventId)}" data-region="${escapeHtml(item.region)}"
+            data-scene-name="${escapeHtml(item.scene)}" data-revision="${item.revision}">符合，确认此项</button>` : ''}
+          ${item.decision !== 'rejected' ? `<button type="button" class="le-btn" data-scene-decision="rejected"
+            data-event-id="${escapeHtml(item.eventId)}" data-region="${escapeHtml(item.region)}"
+            data-scene-name="${escapeHtml(item.scene)}" data-revision="${item.revision}">不符合</button>` : ''}
+          ${item.decision !== 'pending' ? `<button type="button" class="le-btn" data-scene-decision="pending"
+            data-event-id="${escapeHtml(item.eventId)}" data-region="${escapeHtml(item.region)}"
+            data-scene-name="${escapeHtml(item.scene)}" data-revision="${item.revision}">撤回此项决定</button>` : ''}
+          <span class="le-badge">当前：${escapeHtml({pending:'待确认',confirmed:'已确认',rejected:'已排除'}[item.decision] || '待确认')}</span>
+        </div></article>`).join('')}</section>` : '';
     const results = data.results || [];
     $('impactResults').innerHTML =
-      (member ? `<p class="le-meta">以下推荐对象：${escapeHtml(member.name)}（仅使用该成员的已确认事件）</p>` : '')
+      (member ? `<p class="le-meta">以下推荐对象：${escapeHtml(member.name)}（仅使用该成员的已确认有效事件）</p>` : '')
       + results.map(resultCard).join('');
     $('impactEmpty').hidden = results.length > 0;
-    if (!data.scenes || !data.scenes.length) {
-      show($('impactStatus'), '还没有已确认的事件：请先在上方确认至少一条生活事件。', true);
+    const messages = {
+      no_confirmed_events: '还没有已确认的有效事件：请先确认至少一条生活事件。',
+      scene_conflict: '不同事件对同一场景存在正负冲突，请核对并修改后再分析。',
+      scene_confirmation_required: '有系统推断待逐项确认；确认前不会用于推荐。',
+      negated_scenes_excluded: '事件已确认；明确否定的内容已排除，当前没有其他可用于推荐的场景。',
+      no_confirmed_scenes: '已确认事件暂无可直接关联的政策场景，可修改描述或记录其他变化。',
+      no_matching_policies: '根据当前已确认事实，没有匹配到已收录政策。',
+    };
+    $('impactEmpty').textContent = messages[data.emptyReason] || '没有匹配到已收录政策。';
+    if (data.emptyReason) show($('impactStatus'), messages[data.emptyReason], data.emptyReason === 'no_confirmed_events' || data.emptyReason === 'scene_conflict');
+    else show($('impactStatus'), `分析完成：共 ${results.length} 条事件驱动提示，资格仍需主管部门核定。`);
+  }
+
+  async function handleSceneClick(click) {
+    const button = click.target.closest('button[data-scene-decision]');
+    if (!button) return;
+    button.disabled = true;
+    try {
+      await window.PFBusiness.write(`v40/events/${encodeURIComponent(button.dataset.eventId)}/scenes`, {
+        region: button.dataset.region, scene: button.dataset.sceneName,
+        decision: button.dataset.sceneDecision, expectedRevision: Number(button.dataset.revision),
+      });
+      await loadEvents();
+      await runImpact();
+    } catch (error) {
+      show($('impactStatus'), error.message || '场景确认未完成，请稍后重试。', true);
+      button.disabled = false;
     }
   }
 
@@ -492,6 +564,7 @@
     $('materialForm').addEventListener('submit', submitMaterial);
     $('materialList').addEventListener('click', handleMaterialClick);
     $('impactResults').addEventListener('click', handleMaterialClick);
+    $('sceneReview').addEventListener('click', handleSceneClick);
     ['eventList', 'withdrawnList'].forEach(id =>
       $(id).addEventListener('click', handleListClick));
     $('memberSelect').addEventListener('change', async () => {
@@ -499,6 +572,7 @@
       const url = new URL(location.href);
       url.searchParams.set('member', state.member);
       history.replaceState(null, '', url);
+      clearImpact();
       await loadEvents();
       await loadMaterials();
     });

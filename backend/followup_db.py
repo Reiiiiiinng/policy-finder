@@ -316,6 +316,36 @@ MIGRATIONS = (
     CREATE INDEX policy_verification_log_policy
         ON policy_verification_log(user_id, policy_id, region, created_at);
     """,
+    """
+    ALTER TABLE life_events ADD COLUMN provenance_status TEXT NOT NULL DEFAULT 'current'
+        CHECK (provenance_status IN ('current', 'legacy_review_required', 'review_required', 'verified'));
+    ALTER TABLE life_events ADD COLUMN scene_decisions_json TEXT NOT NULL DEFAULT '{}'
+        CHECK (json_valid(scene_decisions_json));
+    ALTER TABLE life_events ADD COLUMN source_evidence_json TEXT
+        CHECK (source_evidence_json IS NULL OR json_valid(source_evidence_json));
+    CREATE TABLE life_event_audit (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        event_id TEXT NOT NULL REFERENCES life_events(id),
+        action TEXT NOT NULL,
+        from_revision INTEGER,
+        to_revision INTEGER NOT NULL,
+        before_json TEXT NOT NULL CHECK (json_valid(before_json)),
+        after_json TEXT NOT NULL CHECK (json_valid(after_json)),
+        details_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(details_json)),
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX life_event_audit_event ON life_event_audit(user_id, event_id, created_at);
+    CREATE TRIGGER life_event_audit_scope BEFORE INSERT ON life_event_audit
+    WHEN NOT EXISTS (
+        SELECT 1 FROM life_events WHERE id=NEW.event_id AND user_id=NEW.user_id
+    )
+    BEGIN SELECT RAISE(ABORT, 'Life event audit scope mismatch'); END;
+    CREATE TRIGGER life_event_audit_no_update BEFORE UPDATE ON life_event_audit
+    BEGIN SELECT RAISE(ABORT, 'Life event audit is append-only'); END;
+    CREATE TRIGGER life_event_audit_no_delete BEFORE DELETE ON life_event_audit
+    BEGIN SELECT RAISE(ABORT, 'Life event audit is append-only'); END;
+    """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -378,6 +408,47 @@ def _execute_migration(db, sql):
         raise ValueError("Incomplete follow-up database migration.")
 
 
+def _migrate_v7_history(db):
+    """保留 v7 来源原值和完整快照；所有历史事件必须重新完成相应复核。"""
+    fields = (
+        "id", "user_id", "member_id", "event_type", "occurred_at", "description",
+        "source", "user_confirmed", "related_fields_json", "region", "withdrawn_at",
+        "revision", "created_at", "updated_at",
+    )
+    actions = {
+        "official": "legacy_official_review_required",
+        "system_inferred": "legacy_system_inference_review_required",
+        "user_stated": "legacy_user_statement_confirmation_reset",
+    }
+    reasons = {
+        "official": "历史官方来源缺少可验证的真实家庭事实证据",
+        "system_inferred": "历史系统推断缺少可验证的规则 provenance",
+        "user_stated": "历史用户陈述保留原来源，需重新确认",
+    }
+    rows = db.execute("SELECT * FROM life_events").fetchall()
+    for row in rows:
+        before = {key: row[key] for key in fields}
+        stamp = time.time_ns() // 1_000_000
+        source = row["source"]
+        db.execute(
+            """UPDATE life_events SET provenance_status='legacy_review_required',
+               user_confirmed=0, scene_decisions_json='{}', source_evidence_json=NULL,
+               revision=revision+1, updated_at=? WHERE id=?""",
+            (stamp, row["id"]),
+        )
+        after_row = db.execute("SELECT * FROM life_events WHERE id=?", (row["id"],)).fetchone()
+        after = {key: after_row[key] for key in after_row.keys()}
+        details = {"fromSchema": 7, "toSchema": 8, "originalSource": source,
+                   "reason": reasons[source]}
+        db.execute(
+            """INSERT INTO life_event_audit(id,user_id,event_id,action,from_revision,to_revision,
+               before_json,after_json,details_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (str(uuid4()), row["user_id"], row["id"], actions[source], row["revision"],
+             after_row["revision"], json.dumps(before, ensure_ascii=False),
+             json.dumps(after, ensure_ascii=False), json.dumps(details, ensure_ascii=False), stamp),
+        )
+
+
 def _scope_constraints(db):
     def matching_query():
         return """SELECT 1 FROM cases AS c JOIN queries AS q
@@ -431,6 +502,8 @@ def initialize(path=None):
             raise ValueError("This SQLite file is not a follow-up database.")
         for index in range(version, SCHEMA_VERSION):
             _execute_migration(db, MIGRATIONS[index])
+            if index == 7:
+                _migrate_v7_history(db)
             if index == 0:
                 _scope_constraints(db)
                 created = time.time_ns() // 1_000_000
@@ -451,9 +524,21 @@ def check_integrity(path=None):
         journal_mode = db.execute("PRAGMA journal_mode").fetchone()[0]
         integrity = [row[0] for row in db.execute("PRAGMA integrity_check")]
         foreign_keys = [dict(row) for row in db.execute("PRAGMA foreign_key_check")]
+        schema_valid = True
+        if version == 8:
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(life_events)")}
+            required_columns = {"provenance_status", "scene_decisions_json", "source_evidence_json"}
+            tables = {row["name"] for row in db.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name='life_event_audit'")}
+            triggers = {row["name"] for row in db.execute(
+                "SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name='life_event_audit'")}
+            schema_valid = (required_columns <= columns and bool(tables) and
+                            {"life_event_audit_scope", "life_event_audit_no_update",
+                             "life_event_audit_no_delete"} <= triggers)
     return {"ok": application_id == APPLICATION_ID and 1 <= version <= SCHEMA_VERSION
-            and integrity == ["ok"] and not foreign_keys, "version": version,
-            "journal_mode": journal_mode, "integrity": integrity, "foreign_keys": foreign_keys}
+            and integrity == ["ok"] and not foreign_keys and schema_valid, "version": version,
+            "journal_mode": journal_mode, "integrity": integrity, "foreign_keys": foreign_keys,
+            "schema_valid": schema_valid}
 
 
 def backup(path, destination):

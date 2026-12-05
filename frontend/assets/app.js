@@ -1747,6 +1747,10 @@ function renderEvidenceChain(ev, opts) {
     : '<span class="cite-state is-pending">来源待核验</span>';
 
   const pending = ev.pending_count || 0;
+  const pendingSummary = ev.pending_summary || null;
+  const pendingLabel = pendingSummary
+    ? `用户待补充 ${pendingSummary.user_facts} · 资格待确认 ${pendingSummary.policy_conditions}`
+    : `${pending} 项条件待确认`;
 
   // 视觉母题「一线」在证据链里的用法：把用户给的线索接到这条权益上。
   // 线索取画像依据里的标签（真实数据），没有就退回「您的描述」。
@@ -1758,7 +1762,7 @@ function renderEvidenceChain(ev, opts) {
     <div class="evidence">
       <div class="ev-head">
         <span class="ev-title">为什么是这一条 · 证据链</span>
-        ${pending ? `<span class="ev-pending">${pending} 项条件待确认</span>` : ''}
+        ${pending ? `<span class="ev-pending">${pendingLabel}</span>` : ''}
       </div>
       ${threadHtml}
 

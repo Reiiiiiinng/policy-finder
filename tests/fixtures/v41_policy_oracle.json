@@ -1,0 +1,154 @@
+{
+  "version": "v41-oracle-1",
+  "frozenAt": "2026-12-05",
+  "reviewStatus": "人工依据现有政策目标人群、conditions、match.scene_signals 与产品否定语义约束编制；不读取业务映射或实际输出作为预期",
+  "regions": {
+    "广州市": "gz_elderly_001 至 gz_elderly_010",
+    "佛山市": "fs_med_001 至 fs_med_006、fs_care_001"
+  },
+  "cases": [
+    {
+      "oracleId": "GZ001-positive-care",
+      "region": "广州市", "eventType": "long_term_care", "description": "老人现在需要照护。", "age": 65,
+      "expected": {"gz_elderly_001": "hit"},
+      "rationale": "政策明确面向 60 周岁以上且有照护需求的老人；照护需求由用户明确陈述。"
+    },
+    {
+      "oracleId": "GZ002-positive-alone",
+      "region": "广州市", "eventType": "living_alone_change", "description": "老人目前独居，子女无法陪伴。", "age": 65,
+      "expected": {"gz_elderly_002": "hit"},
+      "rationale": "社区养老服务明确覆盖独居和子女无法陪伴场景。"
+    },
+    {
+      "oracleId": "GZ003-positive-meal",
+      "region": "广州市", "eventType": "meal_difficulty", "description": "老人做饭困难，吃饭困难。", "age": 65,
+      "expected": {"gz_elderly_003": "hit"},
+      "rationale": "助餐配餐政策直接覆盖用户明确陈述的吃饭困难。"
+    },
+    {
+      "oracleId": "GZ004-positive-mobility",
+      "region": "广州市", "eventType": "mobility_decline", "description": "老人行动不便，需要生活照料。", "age": 65,
+      "expected": {"gz_elderly_004": "hit"},
+      "rationale": "居家上门服务明确覆盖行动不便和生活照料需求。"
+    },
+    {
+      "oracleId": "GZ005-positive-care",
+      "region": "广州市", "eventType": "long_term_care", "description": "老人需要照护。", "age": 65,
+      "expected": {"gz_elderly_005": "hit"},
+      "requiredPending": ["失能或部分失能"],
+      "rationale": "家庭养老床位覆盖需要照护场景；失能程度仍须保留为政策资格待核。"
+    },
+    {
+      "oracleId": "GZ006-positive-fall",
+      "region": "广州市", "eventType": "mobility_decline", "description": "老人行动不便，之前摔倒过。", "age": 65,
+      "expected": {"gz_elderly_006": "hit"},
+      "rationale": "适老化改造明确覆盖行动不便和跌倒风险。"
+    },
+    {
+      "oracleId": "GZ007-positive-age-health",
+      "region": "广州市", "eventType": "age_stage", "description": "老人已年满70岁，需要健康检查。", "age": 70,
+      "expected": {"gz_elderly_007": "hit"},
+      "requiredPending": ["是否属于所在社区卫生服务机构的服务覆盖范围", "是否已建立健康档案", "老人近期是否已做过体检"],
+      "rationale": "年龄和明确健康检查需求符合政策场景，但三项政策缺失信息必须全部保留。"
+    },
+    {
+      "oracleId": "GZ008-positive-memory",
+      "region": "广州市", "eventType": "memory_decline", "description": "老人近期记忆下降，经常忘事。", "age": 70,
+      "expected": {"gz_elderly_008": "hit"},
+      "rationale": "认知功能筛查政策直接覆盖明确记忆下降场景。"
+    },
+    {
+      "oracleId": "GZ009-positive-long-care",
+      "region": "广州市", "eventType": "long_term_care", "description": "老人需要长期照护。", "age": 60,
+      "facts": {"insurance": true, "disability": true},
+      "expected": {"gz_elderly_009": "hit"},
+      "rationale": "长期护理保险覆盖需要照护场景；其他政策条件仍须逐项核对。"
+    },
+    {
+      "oracleId": "GZ010-positive-age",
+      "region": "广州市", "eventType": "age_stage", "description": "老人已年满70岁。", "age": 70,
+      "facts": {"hukou": true},
+      "expected": {"gz_elderly_010": "hit"},
+      "requiredPending": ["需完成个人信息确认"],
+      "rationale": "已确认事件提供年龄增长场景，年龄和户籍事实满足硬条件；个人信息确认仍须保留。"
+    },
+    {
+      "oracleId": "FS001-positive-hospital",
+      "region": "佛山市", "eventType": "hospital_expense", "description": "老人住院，自付费用比较高。", "age": 68,
+      "facts": {"insurance": true, "family_economic": "dibao", "expense_scope": true},
+      "expected": {"fs_med_001": "hit"},
+      "rationale": "用户明确陈述住院自付高，且提供政策所需医保、困难类别和定点机构事实。"
+    },
+    {
+      "oracleId": "FS002-positive-explicit-economy",
+      "region": "佛山市", "eventType": "income_drop", "description": "家庭收入下降，目前家庭经济困难。", "age": 45,
+      "facts": {"hukou": true, "family_economic": "dibao_bianyuan"},
+      "expected": {"fs_med_002": "hit"},
+      "rationale": "家庭经济困难由用户明确陈述，不是因为收入下降事件类型自动推断。"
+    },
+    {
+      "oracleId": "FS003-positive-hospital",
+      "region": "佛山市", "eventType": "hospital_expense", "description": "老人住院，自付费用比较高。", "age": 68,
+      "facts": {"insurance": true, "expense_scope": true},
+      "expected": {"fs_med_003": "hit"},
+      "rationale": "大病保险明确覆盖住院自付高场景；起付线等待核信息继续保留。"
+    },
+    {
+      "oracleId": "FS004-positive-outpatient",
+      "region": "佛山市", "eventType": "illness", "description": "老人有门诊特定病种，需要长期服药。", "age": 68,
+      "facts": {"insurance": true},
+      "expected": {"fs_med_004": "hit"},
+      "rationale": "门诊保障政策直接覆盖用户明确陈述的门诊特定病种和长期服药。"
+    },
+    {
+      "oracleId": "FS005-positive-sudden-hardship",
+      "region": "佛山市", "eventType": "hospital_expense", "description": "老人住院，自付费用比较高，家庭突发生活困难。", "age": 68,
+      "expected": {"fs_med_005": "hit"},
+      "rationale": "临时救助政策覆盖住院自付高和明确陈述的突发生活困难。"
+    },
+    {
+      "oracleId": "FS006-commercial-excluded",
+      "region": "佛山市", "eventType": "hospital_expense", "description": "老人住院，自付费用比较高。", "age": 68,
+      "expected": {"fs_med_006": "no_hit"},
+      "rationale": "该记录是商业补充产品，事件驱动公共权益推荐不得将其混入。"
+    },
+    {
+      "oracleId": "FSCARE-positive-care",
+      "region": "佛山市", "eventType": "long_term_care", "description": "老人需要长期照护。", "age": 80,
+      "expected": {"fs_care_001": "hit"},
+      "requiredPending": ["老年人能力评估须达到中度、重度或完全失能", "服务地址位于广东省内", "需核实是否已享受特困供养、经济困难失能老人集中照护补助或居家和社区基本养老服务提升行动项目"],
+      "forbiddenScenes": ["长期卧床", "洗澡不便"],
+      "rationale": "需要长期照护可直接关联该政策，但不能推断卧床或洗澡不便，三项 conditions.other 必须保留。"
+    },
+    {
+      "oracleId": "FS-negative-retirement",
+      "region": "佛山市", "eventType": "retirement", "description": "已经退休，没有经济困难，也没有收入下降。", "age": 68,
+      "expected": {"fs_med_001": "no_hit", "fs_med_002": "no_hit", "fs_med_005": "no_hit", "fs_care_001": "no_hit"},
+      "forbiddenScenes": ["家庭经济困难", "收入偏低", "突发生活困难"],
+      "rationale": "退休不等于收入下降或经济困难，明确否定必须阻断相关静态推断。"
+    },
+    {
+      "oracleId": "GZ-negative-retirement",
+      "region": "广州市", "eventType": "retirement", "description": "已经退休，没有经济困难，也没有收入下降。", "age": 70,
+      "expected": {"gz_elderly_010": "no_hit"},
+      "forbiddenScenes": ["经济压力", "年龄增长"],
+      "rationale": "退休事件不能替代年龄阶段事件，也不能产生经济压力；年龄字段不得单独制造事件推荐。"
+    },
+    {
+      "oracleId": "FS-mixed-medical-negative-economy",
+      "region": "佛山市", "eventType": "hospital_expense", "description": "老人住院，自付费用比较高；没有经济困难，也没有收入下降。", "age": 68,
+      "expected": {"fs_med_001": "hit"},
+      "forbiddenScenes": ["家庭经济困难", "收入偏低"],
+      "requiredScenes": ["住院自付高"],
+      "rationale": "混合描述应保留明确医疗正例，同时保持经济否定。"
+    },
+    {
+      "oracleId": "FS-conditional-income-review",
+      "region": "佛山市", "eventType": "income_drop", "description": "家庭收入下降。", "age": 45,
+      "expected": {"fs_med_002": "no_hit", "fs_med_005": "no_hit"},
+      "confirmScenes": ["收入偏低"],
+      "expectedAfter": {"fs_med_002": "hit", "fs_med_005": "hit"},
+      "rationale": "收入下降不必然等于收入偏低；该关联只能作为系统推断，经用户逐项确认后才参与推荐。"
+    }
+  ]
+}

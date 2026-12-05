@@ -25,16 +25,22 @@ window.PFResultPresentation = (() => {
 
   function conditionRows(rule, entry) {
     const analysis = entry?.condition_analysis;
-    const items = [entry?.personalized_explanation?.next_check,
+    const canonical = rule?.pending_evidence;
+    const canonicalRows = canonical ? [
+      ...(canonical.user_facts || []).map(row => ({...row, kind: '需要您补充或确认'})),
+      ...(canonical.policy_conditions || []).map(row => ({...row, kind: '政策资格条件待确认'})),
+    ] : [];
+    const items = [...canonicalRows, entry?.personalized_explanation?.next_check,
       ...(analysis?.official_confirmation || []).map(row => ({...row, kind: '向主管部门核实'})),
       ...(analysis?.cannot_determine || []).map(row => ({...row, kind: '目前无法判断'})),
       ...(analysis?.unconfirmed_conditions || []),
-      ...(rule?.missing_information || []).map(text => ({text}))];
+      ...(canonical ? [] : (rule?.missing_information || []).map(text => ({text})))];
     const unique = new Map();
     for (const row of items) {
       if (!row?.text) continue;
-      if (!unique.has(row.text)) unique.set(row.text, row);
-      else if (row.kind && !unique.get(row.text).kind) unique.set(row.text, {...unique.get(row.text), kind: row.kind});
+      const key = `${row.category || row.kind || 'other'}:${row.text}`;
+      if (!unique.has(key)) unique.set(key, row);
+      else if (row.kind && !unique.get(key).kind) unique.set(key, {...unique.get(key), kind: row.kind});
     }
     return [...unique.values()];
   }
