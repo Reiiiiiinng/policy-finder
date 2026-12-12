@@ -165,3 +165,57 @@
   .le-app { padding-top: 28px; }
   .le-hero h1 { font-size: 28px; }
 }
+
+/* P1-09：事件页返回入口 */
+.le-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 6px 4px 0;
+  color: var(--le-green-dark);
+  font-weight: 600;
+  text-decoration: none;
+}
+.le-back:focus-visible { outline: 3px solid #9cc7b3; outline-offset: 2px; border-radius: 8px; }
+
+/* P1-08：主任务步骤标记，帮助长辈理解「记录 → 确认 → 分析」顺序 */
+.le-step {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  margin-right: 8px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--le-green);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+/* P1-08：家庭材料作为独立次级入口可折叠（普通/简明均可展开） */
+.le-secondary > .le-secondary-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 48px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--le-green-dark);
+}
+.le-secondary > .le-secondary-summary::-webkit-details-marker { display: none; }
+.le-secondary-note { font-size: 13px; font-weight: 400; color: var(--le-ink-soft); }
+.le-secondary[open] > .le-secondary-summary { margin-bottom: 8px; }
+.le-secondary:not([open]) > .le-secondary-summary { margin-bottom: 0; }
+/* 材料区块：标题与复用限制说明常驻可见，仅登记表单/列表可折叠 */
+.le-materials .le-secondary { margin-top: 10px; }
+.le-materials .le-secondary > .le-secondary-summary {
+  font-size: 16px;
+  color: var(--le-ink);
+  border-top: 1px dashed var(--le-line);
+  padding-top: 8px;
+}

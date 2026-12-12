@@ -42,3 +42,24 @@ test('allowing policy returns does not allow an external destination', () => {
     encodeURIComponent('https://example.com/policy.html?id=example'));
   assert.equal(nav.returnTarget(''), '');
 });
+
+test('life-events page mounts the global nav and highlights mine (P1-09)', () => {
+  const nav = navigationAt('life-events.html?member=m1&from=' + encodeURIComponent('index.html'));
+  const r = nav.route();
+  assert.equal(r.name, 'life-events.html');
+  assert.equal(r.section, 'mine');
+  assert.equal(r.type, 'secondary');
+  assert.equal(r.showBottomNav, true);
+});
+
+test('life-events return target resolves to the entry page (P1-09)', () => {
+  const nav = navigationAt('life-events.html?member=m1&from=' + encodeURIComponent('index.html'));
+  assert.equal(nav.returnTarget('services.html'), 'index.html');
+  const navFind = navigationAt('life-events.html?from=' + encodeURIComponent('find.html'));
+  assert.equal(navFind.returnTarget('services.html'), 'find.html');
+});
+
+test('policy opened from life-events keeps mine highlight (P1-09)', () => {
+  const nav = navigationAt('policy.html?id=fs_med_001&from=' + encodeURIComponent('life-events.html?member=m1'));
+  assert.equal(nav.route().section, 'mine');
+});

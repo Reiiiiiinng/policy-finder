@@ -1,21 +1,27 @@
-/* 简明模式（V4.0）。只放大关键信息、缩短路径，不隐藏政策依据、风险提示与待核验事项。 */
+/* 简明模式（V4.0 / V4.1 P1-08）。
+   核心不是单纯放大字体，而是「当前任务突出、次要内容折叠、重要信息保真」：
+   - 折叠非当前任务（家庭材料登记表单/列表）为标准细节区；
+   - 放大按钮、提升对比与可达性；
+   - **绝不隐藏**政策依据、未核实提示、待核条件、材料复用限制与免责声明。 */
 html.pf-simple {
-  --le-simple-scale: 1.12;
+  --le-simple-scale: 1;
 }
-html.pf-simple body { font-size: calc(1rem * var(--le-simple-scale, 1.12)); }
-html.pf-simple .le-app { line-height: 1.75; }
-html.pf-simple .le-hero h1 { font-size: calc(24px * var(--le-simple-scale, 1.12)); }
-html.pf-simple .le-result-head h3 { font-size: calc(17px * var(--le-simple-scale, 1.12)); }
-html.pf-simple .le-heading h2,
-html.pf-simple .le-form-card h2,
-html.pf-simple .le-impact-card h2 { font-size: calc(18px * var(--le-simple-scale, 1.12)); }
-/* 次要提示收起；撤销恢复区保留，避免简明模式失去纠错入口。 */
-html.pf-simple .le-hint,
-html.pf-simple .le-edit-row { display: none !important; }
+/* 正文保持 16px 易读基线，避免整体放大反而把页面拉长；通过折叠与层级降负。 */
+html.pf-simple body { font-size: 1rem; }
+html.pf-simple .le-app { line-height: 1.65; }
+/* 主任务按钮更大更易点按（这是简明模式的主要视觉差异，而不是整页放大） */
 html.pf-simple .le-btn,
-html.pf-simple .le-primary { min-height: 52px; padding: 12px 22px; }
+html.pf-simple .le-primary { min-height: 54px; padding: 13px 22px; font-size: 17px; }
 html.pf-simple .le-badge { font-size: 14px; padding: 4px 12px; }
 html.pf-simple .le-event,
 html.pf-simple .le-result { border-width: 2px; }
-/* 简明模式下推荐卡默认收起证据明细，标题始终可见（依据与提示仍在页面中，未删除） */
+/* 风险说明与编辑操作在简明模式下必须保持可见，严禁 display:none 隐藏。 */
+html.pf-simple .le-hint { display: block; font-size: 15px; }
+html.pf-simple .le-edit-row { display: flex; }
+html.pf-simple .le-disclaimer { font-size: 14px; }
+/* 推荐卡证据区保持可读，不删除依据与提示 */
 html.pf-simple .le-evidence { font-size: 15px; }
+/* 当前主任务卡片视觉更突出，次级（材料折叠）视觉更弱 */
+html.pf-simple .le-form-card:not(.le-materials),
+html.pf-simple .le-impact-card { box-shadow: 0 2px 10px #2e7d5b14; }
+html.pf-simple .le-step { width: 26px; height: 26px; font-size: 15px; }

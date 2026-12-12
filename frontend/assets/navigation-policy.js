@@ -13,7 +13,7 @@ window.PFNavigation=(()=>{
   if(name==='family.html'||name==='self.html')type=name==='self.html'&&u.searchParams.get('results')==='1'?'result':'task';
   if(name==='discover.html')type='result';
   if(type==='task'||type==='result')section='discover';
-  if(['records.html','verify-list.html','plan.html','follow-up.html','query-history.html','mine.html'].includes(name)){
+  if(['records.html','verify-list.html','plan.html','follow-up.html','query-history.html','mine.html','life-events.html'].includes(name)){
    type='secondary';
    section='mine';
    if(['follow-up.html','records.html'].includes(name)&&u.searchParams.get('view')==='logs'){
@@ -25,7 +25,7 @@ window.PFNavigation=(()=>{
    type='secondary';
    const from=safeReturn(u.searchParams.get('from'),'').split('?')[0];
    if(u.searchParams.has('analysis')||['find.html','analysis.html','self.html','family.html','discover.html'].includes(from))section='discover';
-   else if(['services.html','follow-up.html','plan.html','query-history.html','verify-list.html'].includes(from))section='mine';
+   else if(['services.html','follow-up.html','plan.html','query-history.html','verify-list.html','life-events.html'].includes(from))section='mine';
    else if(from==='consult.html')section='consult';
    else section='search';
   }

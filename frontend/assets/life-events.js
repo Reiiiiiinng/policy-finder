@@ -472,6 +472,9 @@
     if (add) {
       const name = add.dataset.addMaterial;
       if (!name) return;
+      // 家庭材料为次级折叠入口：从推荐卡添加材料时自动展开，确保状态提示可见
+      const materialsBox = document.getElementById('materialsDetails');
+      if (materialsBox) materialsBox.open = true;
       add.disabled = true;
       try {
         await window.PFBusiness.write('v40/materials', {
