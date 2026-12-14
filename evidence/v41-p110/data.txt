@@ -1,0 +1,97 @@
+CI 数据校验: 96 项  通过 96  失败 0
+PASS  广州 last_verified_at 格式
+PASS  广州 政策数量=10
+PASS  广州 ID 唯一
+PASS  gz_elderly_001 19 项必需字段齐全
+PASS  gz_elderly_001 status 合法
+PASS  gz_elderly_001 checked_at 格式
+PASS  gz_elderly_001 note 非空
+PASS  gz_elderly_001 risk_notice 存在
+PASS  gz_elderly_001 URL 均 https 官方域名
+PASS  gz_elderly_002 19 项必需字段齐全
+PASS  gz_elderly_002 status 合法
+PASS  gz_elderly_002 checked_at 格式
+PASS  gz_elderly_002 note 非空
+PASS  gz_elderly_002 risk_notice 存在
+PASS  gz_elderly_002 URL 均 https 官方域名
+PASS  gz_elderly_003 19 项必需字段齐全
+PASS  gz_elderly_003 status 合法
+PASS  gz_elderly_003 checked_at 格式
+PASS  gz_elderly_003 note 非空
+PASS  gz_elderly_003 risk_notice 存在
+PASS  gz_elderly_003 URL 均 https 官方域名
+PASS  gz_elderly_004 19 项必需字段齐全
+PASS  gz_elderly_004 status 合法
+PASS  gz_elderly_004 checked_at 格式
+PASS  gz_elderly_004 note 非空
+PASS  gz_elderly_004 risk_notice 存在
+PASS  gz_elderly_004 URL 均 https 官方域名
+PASS  gz_elderly_005 19 项必需字段齐全
+PASS  gz_elderly_005 status 合法
+PASS  gz_elderly_005 checked_at 格式
+PASS  gz_elderly_005 note 非空
+PASS  gz_elderly_005 risk_notice 存在
+PASS  gz_elderly_005 URL 均 https 官方域名
+PASS  gz_elderly_006 19 项必需字段齐全
+PASS  gz_elderly_006 status 合法
+PASS  gz_elderly_006 checked_at 格式
+PASS  gz_elderly_006 note 非空
+PASS  gz_elderly_006 risk_notice 存在
+PASS  gz_elderly_006 URL 均 https 官方域名
+PASS  gz_elderly_007 19 项必需字段齐全
+PASS  gz_elderly_007 status 合法
+PASS  gz_elderly_007 checked_at 格式
+PASS  gz_elderly_007 note 非空
+PASS  gz_elderly_007 risk_notice 存在
+PASS  gz_elderly_007 URL 均 https 官方域名
+PASS  gz_elderly_008 19 项必需字段齐全
+PASS  gz_elderly_008 status 合法
+PASS  gz_elderly_008 checked_at 格式
+PASS  gz_elderly_008 note 非空
+PASS  gz_elderly_008 risk_notice 存在
+PASS  gz_elderly_008 URL 均 https 官方域名
+PASS  gz_elderly_009 19 项必需字段齐全
+PASS  gz_elderly_009 status 合法
+PASS  gz_elderly_009 checked_at 格式
+PASS  gz_elderly_009 note 非空
+PASS  gz_elderly_009 risk_notice 存在
+PASS  gz_elderly_009 URL 均 https 官方域名
+PASS  gz_elderly_010 19 项必需字段齐全
+PASS  gz_elderly_010 status 合法
+PASS  gz_elderly_010 checked_at 格式
+PASS  gz_elderly_010 note 非空
+PASS  gz_elderly_010 risk_notice 存在
+PASS  gz_elderly_010 URL 均 https 官方域名
+PASS  008 无未核验旧文案
+PASS  008 筛查不构成医疗诊断
+PASS  佛山 政策数量=7
+PASS  佛山 ID 唯一
+PASS  fs_med_001 15 项必需字段齐全
+PASS  fs_med_001 status 合法
+PASS  fs_med_001 办理路径存在
+PASS  fs_med_001 URL 均 gov.cn 官方域名
+PASS  fs_med_002 15 项必需字段齐全
+PASS  fs_med_002 status 合法
+PASS  fs_med_002 办理路径存在
+PASS  fs_med_002 URL 均 gov.cn 官方域名
+PASS  fs_med_003 15 项必需字段齐全
+PASS  fs_med_003 status 合法
+PASS  fs_med_003 办理路径存在
+PASS  fs_med_003 URL 均 gov.cn 官方域名
+PASS  fs_med_004 15 项必需字段齐全
+PASS  fs_med_004 status 合法
+PASS  fs_med_004 办理路径存在
+PASS  fs_med_004 URL 均 gov.cn 官方域名
+PASS  fs_med_005 15 项必需字段齐全
+PASS  fs_med_005 status 合法
+PASS  fs_med_005 办理路径存在
+PASS  fs_med_005 URL 均 gov.cn 官方域名
+PASS  fs_med_006 15 项必需字段齐全
+PASS  fs_med_006 status 合法
+PASS  fs_med_006 办理路径存在
+PASS  fs_med_006 URL 均 gov.cn 官方域名
+PASS  fs_care_001 15 项必需字段齐全
+PASS  fs_care_001 status 合法
+PASS  fs_care_001 办理路径存在
+PASS  fs_care_001 URL 均 gov.cn 官方域名
+PASS  全目录 17 条且唯一

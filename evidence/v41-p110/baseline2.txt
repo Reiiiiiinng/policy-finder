@@ -1,0 +1,19 @@
+390 region Foshan 70 c8b9190c-4adc-401d-8bf3-0d02461b3f30
+reproduced: unchanged query c8b9190c-4adc-401d-8bf3-0d02461b3f30
+390 age Foshan 70 6179e863-498e-4a03-b08b-e9063061f674
+reproduced: unchanged query 6179e863-498e-4a03-b08b-e9063061f674
+390 both Foshan 70 60ef824e-ea83-4b57-a4b7-d9b57fd8aed4
+reproduced: unchanged query 60ef824e-ea83-4b57-a4b7-d9b57fd8aed4
+375 region Foshan 70 a00afbcc-ee1b-4c9a-8ef7-09ac0528bdaa
+reproduced: unchanged query a00afbcc-ee1b-4c9a-8ef7-09ac0528bdaa
+375 age Foshan 70 374a4811-d184-4cc3-96f8-904b2241f1d4
+reproduced: unchanged query 374a4811-d184-4cc3-96f8-904b2241f1d4
+375 both Foshan 70 1663ae22-eb1d-4c6a-87e8-6b625ca29861
+reproduced: unchanged query 1663ae22-eb1d-4c6a-87e8-6b625ca29861
+320 region Foshan 70 901dfdab-4d90-476d-94cf-8fcf85e89833
+reproduced: unchanged query 901dfdab-4d90-476d-94cf-8fcf85e89833
+320 age Foshan 70 93198d2e-6a14-4f75-b4d0-d616ade5b7ce
+reproduced: unchanged query 93198d2e-6a14-4f75-b4d0-d616ade5b7ce
+320 both Foshan 70 e9bde53d-4571-4d34-9f3a-96622f7b2678
+reproduced: unchanged query e9bde53d-4571-4d34-9f3a-96622f7b2678
+P110 [ '--baseline' ] []

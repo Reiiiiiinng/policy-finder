@@ -293,8 +293,8 @@ def _intent(connection, scope, query, body, now, from_batch=False):
     item = _case(connection, scope, policy_id)
     _revision(body, item)
     conditions, blocked = _conditions(policy, scope, query)
+    _require_event_source_current(connection, query)
     if intent == "verify" or from_batch:
-        _require_event_source_current(connection, query)
         _require_verified(policy, blocked)
     origin = _candidate_origin(query["id"], policy_id, body.get("proof")) if from_batch or body.get("proof") else None
     _remember_policy(connection, policy, version, scope["region"])
@@ -1865,6 +1865,22 @@ def _dispatch(method, path, body, match=None):
                 return {"consultation": {**_consultation_view(row), "policyName": row["policy_name"],
                                          "memberName": row["member_name"]}}
     if method == "POST":
+        if path == "/api/followup/event-queries/invalidate":
+            # 请求可能先于分析事务到达。按用户、成员、预分配查询编号幂等登记。
+            with transaction(write=True) as connection:
+                member_id = _uuid(body.get("memberId"))
+                _member(connection, member_id)
+                query_id = _uuid(body.get("queryId"))
+                if connection.execute("SELECT 1 FROM queries WHERE id=?", (query_id,)).fetchone():
+                    query = _scoped_query(connection, query_id, body)
+                    _require(query["analysis_kind"] == "life_event", "仅支持事件分析。",
+                             "query_scope_conflict", 409)
+                key = event_freshness.invalidation_key(member_id, query_id)
+                result = {"queryId": query_id, "invalidated": True}
+                connection.execute("""INSERT INTO operations VALUES(?,?,?,?,?)
+                    ON CONFLICT(user_id,operation_id) DO NOTHING""",
+                    (principal.get()[0], key, hashlib.sha256(key.encode()).hexdigest(), _json(result), _now()))
+                return result
         operations = {"/api/followup/members": _make_member,
                       "/api/followup/queries": lambda db, value, now: _make_query(db, value, now, match),
                       "/api/followup/event-queries": _make_event_query,

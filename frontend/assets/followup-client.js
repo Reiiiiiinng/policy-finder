@@ -10,6 +10,7 @@ window.PFBusiness = (() => {
   async function request(path, body) {
     const response = await fetch(root + path, {
       cache: 'no-store',
+      keepalive: path === 'event-queries/invalidate',
       ...(body === undefined ? {} : {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'X-PF-Local': '1'},

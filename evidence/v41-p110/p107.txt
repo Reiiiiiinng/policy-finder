@@ -1,0 +1,15 @@
+test_immutable_references_and_audited_privacy_maintenance (test_v41_p107.EventQueryPersistence.test_immutable_references_and_audited_privacy_maintenance) ... ok
+test_self_child_idempotency_and_legacy_impact_unchanged (test_v41_p107.EventQueryPersistence.test_self_child_idempotency_and_legacy_impact_unchanged) ... ok
+test_direct_cross_member_task_material_is_rejected (test_v41_p107.EventWorkflow.test_direct_cross_member_task_material_is_rejected) ... ok
+test_event_revision_allows_only_one_concurrent_update (test_v41_p107.EventWorkflow.test_event_revision_allows_only_one_concurrent_update) ... ok
+test_material_reuse_consultation_supplement_pause_resume_and_correction (test_v41_p107.EventWorkflow.test_material_reuse_consultation_supplement_pause_resume_and_correction) ... ok
+test_reanalysis_keeps_old_snapshot_plan_and_unblocks_only_new_source (test_v41_p107.EventWorkflow.test_reanalysis_keeps_old_snapshot_plan_and_unblocks_only_new_source) ... ok
+test_catalogue_hash_is_order_and_process_independent (test_v41_p107.MigrationV9.test_catalogue_hash_is_order_and_process_independent) ... ok
+test_fault_rolls_back_v9_and_restores_to_new_file (test_v41_p107.MigrationV9.test_fault_rolls_back_v9_and_restores_to_new_file) ... ok
+test_same_version_new_content_never_overwrites_history (test_v41_p107.MigrationV9.test_same_version_new_content_never_overwrites_history) ... ok
+test_v6_v7_v8_backup_restore_and_unrecoverable_old_catalogue (test_v41_p107.MigrationV9.test_v6_v7_v8_backup_restore_and_unrecoverable_old_catalogue) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 3.746s
+
+OK

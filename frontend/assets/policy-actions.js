@@ -28,6 +28,12 @@ window.PFPolicyActions=(()=>{
    const queryId=params.get('query'), memberId=params.get('member');
    const read=()=>planId?PFBusiness.plan(planId,memberId,queryId):queryId?PFBusiness.query(queryId,memberId):null;
    let data=await read();
+   const stale=()=>data?.analysisKind==='life_event' && !data.sourceFreshness?.fresh;
+   const disableStale=()=>{
+     buttons.forEach(button=>button.disabled=true);
+     status.textContent='事件分析已失效，请重新分析后再保存意向。';
+   };
+   if(stale()){disableStale();return;}
    const resolvedMember=data?.memberId ?? memberId;
     for(const link of status.parentElement.querySelectorAll('.pa-links a[href^="records.html"],.pa-links a[href^="verify-list.html"],.pa-links a[href^="plan.html"],.pa-links a[href^="follow-up.html"]')){
      link.href=PFNavigation.withParams(link.getAttribute('href'),{
@@ -40,7 +46,7 @@ window.PFPolicyActions=(()=>{
    await setCurrent();
    window.addEventListener('pageshow',async event=>{
     if(!event.persisted||!status.isConnected)return;
-    try{data=await read();await setCurrent();}catch(error){status.textContent=error.message;}
+    try{data=await read();if(stale()){disableStale();return;}await setCurrent();}catch(error){status.textContent=error.message;}
    });
    buttons.forEach(button=>{
     button.disabled=false;

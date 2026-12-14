@@ -1,0 +1,12 @@
+test_config_precedence_and_no_environment_mutation (test_deepseek_client.DeepSeekTests.test_config_precedence_and_no_environment_mutation) ... ok
+test_http_failures_do_not_echo_bodies_or_retry (test_deepseek_client.DeepSeekTests.test_http_failures_do_not_echo_bodies_or_retry) ... ok
+test_invalid_empty_truncated_and_non_object_results (test_deepseek_client.DeepSeekTests.test_invalid_empty_truncated_and_non_object_results) ... ok
+test_key_cannot_be_sent_to_other_origins (test_deepseek_client.DeepSeekTests.test_key_cannot_be_sent_to_other_origins) ... ok
+test_missing_key_before_network (test_deepseek_client.DeepSeekTests.test_missing_key_before_network) ... ok
+test_network_errors_and_timeouts_redacted (test_deepseek_client.DeepSeekTests.test_network_errors_and_timeouts_redacted) ... ok
+test_non_thinking_json_request_and_official_path (test_deepseek_client.DeepSeekTests.test_non_thinking_json_request_and_official_path) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.410s
+
+OK

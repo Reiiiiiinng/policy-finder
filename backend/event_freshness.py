@@ -6,6 +6,7 @@ import policy_catalogue
 
 
 REASON_LABELS = {
+    "conditions_changed": "分析条件已变更，请重新分析",
     "query_archived": "查询来源已从历史中移除",
     "snapshot_missing": "查询结果快照不存在",
     "event_missing": "原生活事件不存在或不属于当前成员",
@@ -34,12 +35,20 @@ def _add(details, code, reference=None):
     details.append(item)
 
 
+def invalidation_key(member_id, query_id):
+    # 操作日志使用独立命名空间，普通客户端操作编号只能是 UUID。
+    return f"event-input:{member_id}:{query_id}"
+
+
 def check_event_source(connection, query, *, require_head=True):
     """只做确定性检查，不修改快照；任何目录读取失败都按不可提交处理。"""
     if query["analysis_kind"] != "life_event":
         return {"analysisKind": query["analysis_kind"], "fresh": True,
                 "status": "current", "reasons": [], "details": []}
     details = []
+    if connection.execute("SELECT 1 FROM operations WHERE user_id=? AND operation_id=?",
+                          (query["user_id"], invalidation_key(query["member_id"], query["id"]))).fetchone():
+        _add(details, "conditions_changed")
     history = connection.execute("""SELECT h.*,a.archived_at FROM query_history h
         LEFT JOIN query_archives a USING(root_id) WHERE h.query_id=?""", (query["id"],)).fetchone()
     if history is None or history["archived_at"] is not None:

@@ -3,14 +3,75 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const state = { members: [], member: null, events: [], registry: [], sources: {}, busy: false, impactSeq: 0, eventQuery: null };
+  const state = { members: [], member: null, events: [], registry: [], sources: {}, busy: false, impactSeq: 0, eventQuery: null, valid: null, pending: null };
 
   const show = (node, message, isError) => {
     node.textContent = message || '';
     node.classList.toggle('le-error', Boolean(isError));
   };
 
+  const inputs = () => ({
+    memberId: state.member, region: $('impactRegion').value,
+    age: $('impactAge').value === '' ? null : Number($('impactAge').value),
+  });
+  const matches = result => result && Object.entries(inputs()).every(([k,v]) => result[k] === v)
+    && !$('impactAge').validity.badInput;
+  const dirtyMessage = '分析条件已变更，请重新分析';
+  const pendingInvalidations = new Map();
+
+  function revoke({memberId, queryId}) {
+    const existing = pendingInvalidations.get(queryId);
+    if (existing?.request) return existing.request;
+    const entry = {memberId, queryId};
+    pendingInvalidations.set(queryId, entry);
+    entry.request = syncInvalidation(entry);
+    return entry.request;
+  }
+
+  async function syncInvalidation(entry) {
+    const {memberId, queryId} = entry;
+    try {
+      await PFBusiness.request('event-queries/invalidate', {memberId, queryId});
+      pendingInvalidations.delete(queryId);
+    } catch {
+      entry.request = null;
+      if (memberId === state.member && pendingInvalidations.has(queryId))
+        show($('impactStatus'), dirtyMessage + '。旧查询停用未同步，请联网后重试。', true);
+    }
+  }
+
+  function changed() {
+    const source = state.pending || state.valid || state.eventQuery;
+    if (!source) {
+      if (new URL(location.href).searchParams.has('query')) {
+        clearImpact();
+        show($('impactStatus'), dirtyMessage, true);
+      }
+      return;
+    }
+    if (matches(source)) return;
+    if (state.pending) {
+      revoke(state.pending);
+      state.eventQuery = null; // 未知是否已写入新版本，下次独立查询
+    }
+    if (state.valid) revoke(state.valid);
+    clearImpact();
+    show($('impactStatus'), dirtyMessage, true);
+  }
+
+  function activate(data) {
+    state.eventQuery = state.valid = {...inputs(), queryId: data.queryId,
+      rootId: data.rootId, queryVersion: data.version, eventRefs: data.eventRefs};
+    paintImpact(data);
+  }
+
   const clearImpact = (forgetQuery = false) => {
+    if (speech.speaking) speakResults();
+    state.valid = state.pending = null;
+    const url = new URL(location.href);
+    url.searchParams.delete('query');
+    history.replaceState(null, '', url);
+    for (const link of $('impactResults').querySelectorAll('a')) link.removeAttribute('href');
     if (forgetQuery) state.eventQuery = null;
     state.impactSeq += 1;
     $('impactResults').innerHTML = '';
@@ -101,7 +162,9 @@
       const query = state.member
         ? `v40/events?memberId=${encodeURIComponent(state.member)}&includeWithdrawn=1`
         : 'v40/events?includeWithdrawn=1';
+      const member = state.member;
       const listing = await window.PFBusiness.request(query);
+      if (member !== state.member) return;
       state.events = listing.events || [];
       paintRegistry(listing);
       paintEvents();
@@ -210,7 +273,7 @@
   const CONDITION_CLASS = { met: 'le-cond-met', unmet: 'le-cond-unmet', failed: 'le-cond-unmet', unknown: 'le-cond-unknown' };
 
   function eventPolicyLink(policyId) {
-    const queryId = state.eventQuery?.queryId;
+    const queryId = state.valid?.queryId;
     const from = new URLSearchParams({member: state.member, ...(queryId ? {query: queryId} : {})});
     return 'policy.html?' + new URLSearchParams({id: policyId,
       ...(queryId ? {query: queryId} : {}), member: state.member,
@@ -289,41 +352,56 @@
 
   async function runImpact() {
     if (!state.member) return;
+    if (state.pending) return;
+    if (state.valid) revoke(state.valid);
+    clearImpact();
     const memberId = state.member;
-    const seq = ++state.impactSeq;
-    const ageRaw = $('impactAge').value.trim();
+    const seq = state.impactSeq;
     const body = {
-      memberId, region: $('impactRegion').value, scope: 'confirmed', eventOnly: true,
-      age: ageRaw ? Number(ageRaw) : null,
+      ...inputs(), queryId: crypto.randomUUID(), scope: 'confirmed', eventOnly: true,
     };
-    if (body.age !== null && (!Number.isInteger(body.age) || body.age < 0 || body.age > 120)) {
+    if (!matches(body) || body.age !== null && (!Number.isInteger(body.age) || body.age < 0 || body.age > 120)) {
       show($('impactStatus'), '年龄须为 0 至 120 的整数。', true);
       return;
     }
     if (state.eventQuery?.memberId === memberId) {
       body.previousQueryId = state.eventQuery.queryId;
-      body.expectedVersion = state.eventQuery.version;
+      body.expectedVersion = state.eventQuery.queryVersion;
     }
+    state.pending = body;
     $('runImpact').disabled = true;
     $('impactResults').setAttribute('aria-busy', 'true');
     show($('impactStatus'), '正在按已确认事件核对政策…');
     try {
+      const outstanding = [...pendingInvalidations.values()].filter(row => row.memberId === memberId);
+      await Promise.all(outstanding.map(revoke));
+      if (seq !== state.impactSeq) return;
+      if (outstanding.some(row => pendingInvalidations.has(row.queryId))) throw Error('旧查询停用未同步，请联网后重试。');
       const data = await window.PFBusiness.write('event-queries', body);
-      if (seq !== state.impactSeq || memberId !== state.member) return;
-      state.eventQuery = {queryId: data.queryId, rootId: data.rootId,
-        version: data.version, memberId: data.memberId};
+      if (seq !== state.impactSeq) return;
+      if (!matches(body) || data.memberId !== memberId || data.queryId !== body.queryId ||
+          data.region !== body.region || (data.profile.age ?? null) !== body.age ||
+          !Number.isInteger(data.version) || !Array.isArray(data.eventRefs)) {
+        throw Error(dirtyMessage);
+      }
+      // 分析响应可能在途中被事件修订、其他标签页或新版本淘汰。
+      const current = await PFBusiness.query(data.queryId, memberId);
+      if (seq !== state.impactSeq) return;
+      if (!matches(body) || current.queryId !== data.queryId || current.memberId !== memberId ||
+          current.version !== data.version || !current.sourceFreshness?.fresh ||
+          current.analysisKind !== 'life_event') throw Error(dirtyMessage);
+      activate(data);
       const url = new URL(location.href);
       url.searchParams.set('query', data.queryId);
       history.replaceState(null, '', url);
-      paintImpact(data);
     } catch (error) {
       if (seq !== state.impactSeq) return;
+      revoke(body);
+      clearImpact(true);
       show($('impactStatus'), error.message || '分析未完成，请稍后重试。', true);
-      $('impactResults').innerHTML = '';
-      $('impactScenes').innerHTML = '';
-      $('sceneReview').innerHTML = '';
     } finally {
       if (seq === state.impactSeq) {
+        state.pending = null;
         $('runImpact').disabled = false;
         $('impactResults').setAttribute('aria-busy', 'false');
       }
@@ -375,35 +453,50 @@
   async function restoreEventQuery() {
     const queryId = new URLSearchParams(location.search).get('query');
     if (!queryId || !state.member) return;
-    let saved = await window.PFBusiness.history(queryId, null, state.member);
-    const head = saved.versions?.[0];
-    if (head && head.queryId !== saved.queryId) {
-      saved = await window.PFBusiness.history(head.queryId, null, state.member);
+    const seq = state.impactSeq;
+    let saved;
+    try {
+      saved = await window.PFBusiness.history(queryId, null, state.member);
+    } catch (error) {
+      if (seq === state.impactSeq) throw error;
+      return;
     }
+    if (seq !== state.impactSeq) return;
+    const head = saved.versions?.[0];
     if (saved.analysisKind !== 'life_event' || saved.memberId !== state.member || !saved.result) {
       throw new Error('这条历史不是当前成员可恢复的事件分析。');
     }
-    state.eventQuery = {queryId: saved.queryId, rootId: saved.rootId,
-      version: saved.version, memberId: saved.memberId};
     $('impactAge').value = saved.profile?.age ?? '';
     $('impactRegion').value = saved.region;
-    paintImpact({...saved.result, queryId: saved.queryId, rootId: saved.rootId,
+    if (!saved.sourceFreshness?.fresh || head?.queryId !== queryId || pendingInvalidations.has(queryId)) {
+      if (head) state.eventQuery = {...inputs(), queryId: head.queryId, queryVersion: head.version};
+      const names = saved.result.results.map(row => escapeHtml(row.policy_name));
+      $('impactResults').innerHTML = names.length
+        ? '<details><summary>查看历史推荐（仅供参考）</summary><ul><li>' + names.join('</li><li>') + '</li></ul></details>'
+        : '<p>该历史版本没有匹配项。</p>';
+      show($('impactStatus'), '历史版本 ' + saved.version + ' 仅供查看。' +
+        (saved.sourceFreshness?.reasons.includes('conditions_changed') ? dirtyMessage : '来源已失效，请重新分析。'), true);
+      return;
+    }
+    activate({...saved.result, queryId: saved.queryId, rootId: saved.rootId,
       version: saved.version, catalogueVersion: saved.catalogue?.version});
     show($('impactStatus'), `已恢复事件分析版本 ${saved.version}；事件变化后可再次分析生成新版本。`);
   }
 
   async function handleSceneClick(click) {
     const button = click.target.closest('button[data-scene-decision]');
-    if (!button) return;
+    if (!button || !matches(state.valid)) return;
     button.disabled = true;
+    const seq = state.impactSeq;
     try {
       await window.PFBusiness.write(`v40/events/${encodeURIComponent(button.dataset.eventId)}/scenes`, {
         region: button.dataset.region, scene: button.dataset.sceneName,
         decision: button.dataset.sceneDecision, expectedRevision: Number(button.dataset.revision),
       });
       await loadEvents();
-      await runImpact();
+      if (seq === state.impactSeq) await runImpact();
     } catch (error) {
+      if (seq !== state.impactSeq) return;
       show($('impactStatus'), error.message || '场景确认未完成，请稍后重试。', true);
       button.disabled = false;
     }
@@ -598,6 +691,22 @@
   async function init() {
     mountSpeech();
     $('eventForm').addEventListener('submit', submitEvent);
+    for (const id of ['impactAge','impactRegion']) {
+      for (const event of ['input','change']) $(id).addEventListener(event, changed);
+    }
+    window.addEventListener('pageshow', event => {
+      if (event.persisted && state.valid) {
+        if (!matches(state.valid)) changed();
+        else location.reload();
+      }
+    });
+    $('impactResults').addEventListener('click', event => {
+      if (!event.target.closest('a,button')) return;
+      if (matches(state.valid)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      changed();
+    }, true);
     $('runImpact').addEventListener('click', runImpact);
     $('materialForm').addEventListener('submit', submitMaterial);
     $('materialList').addEventListener('click', handleMaterialClick);
@@ -606,6 +715,7 @@
     ['eventList', 'withdrawnList'].forEach(id =>
       $(id).addEventListener('click', handleListClick));
     $('memberSelect').addEventListener('change', async () => {
+      if (state.pending) revoke(state.pending);
       state.member = $('memberSelect').value;
       $('impactHistory').href = 'query-history.html?member=' + encodeURIComponent(state.member);
       const url = new URL(location.href);
@@ -623,7 +733,7 @@
     if (await loadMembers()) {
       await loadEvents();
       await loadMaterials();
-      await restoreEventQuery().catch(error => show($('impactStatus'), '历史恢复失败：' + error.message, true));
+      if (state.impactSeq === 0) await restoreEventQuery().catch(error => show($('impactStatus'), '历史恢复失败：' + error.message, true));
     } else $('memberNote').textContent = '还没有家庭成员，请先在「我的」页面添加成员。';
   }
 
